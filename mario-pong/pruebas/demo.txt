@@ -1,0 +1,2 @@
+# Demostracion completa: una captura cada 150 cuadros (2,5 s)
+e 150
