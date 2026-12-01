@@ -108,4 +108,4 @@ las junta en una sola imagen (necesita `pip install pillow`).
 
 ## Autores
 
-(Completar con los nombres del equipo.)
+David Santiago Rico Rico
