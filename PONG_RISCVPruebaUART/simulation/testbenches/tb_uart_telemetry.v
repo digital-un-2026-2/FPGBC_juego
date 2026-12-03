@@ -61,7 +61,7 @@ module tb_uart_telemetry;
     wire       rx_valid;
     wire       rx_err;
 
-    uart_core #(.CLK_HZ(40_000_000), .BAUD(57_600)) u_rx_check (
+    uart_core #(.CLK_HZ(40_000_000), .BAUD(921_600)) u_rx_check (
         .clk        (clk),
         .rst        (~resetn),
         .uart_rx    (telem_uart_tx),
@@ -93,7 +93,7 @@ module tb_uart_telemetry;
 
     always @(posedge clk) begin
         if (resetn) begin
-            if (rx_err) $fatal(1, "FAIL [tb_uart_telemetry]: error de encuadre UART 57600");
+            if (rx_err) $fatal(1, "FAIL [tb_uart_telemetry]: error de encuadre UART telemetria");
             if (link_oe1 || link_oe2 || bus_fault1 || bus_fault2)
                 $fatal(1, "FAIL [tb_uart_telemetry]: fallo HW link_oe/bus_fault");
         end
@@ -167,7 +167,7 @@ module tb_uart_telemetry;
             $fatal(1, "FAIL [tb_uart_telemetry]: falta transmision de TILE_RAM original (tile_pkts=%0d ball=%b)",
                    tile_pkts, ball_tile_ok);
 
-        $display("PASS [tb_uart_telemetry]: PONG-UART-TLM v2 verificado por UART 57600 8N1 (6 pkts, CRC16 OK, TILE_BALL=3C7EFFFF exacto)");
+        $display("PASS [tb_uart_telemetry]: PONG-UART-TLM v2 verificado por UART 921600 8N1 (GB Link 57600 intacto, 6 pkts, CRC16 OK, TILE_BALL=3C7EFFFF exacto)");
         $finish;
     end
 

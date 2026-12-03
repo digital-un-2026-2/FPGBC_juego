@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Orquestador del puente UART virtual (PTY 57600 8N1) entre simulacion RTL y visualizador."""
+"""Orquestador del puente UART virtual (PTY) entre simulacion RTL y visualizador.
+
+Nota: el enlace fisico simulado GB Link entre FPGBC #1 y #2 permanece siempre a
+57600 8N1. El baudrate configurable (--baud, default 921600) aplica unicamente
+al canal virtual de telemetria hacia Python.
+"""
 
 import argparse
 from pathlib import Path
@@ -19,7 +24,7 @@ def wait_for_port_file(port_file: Path, proc: subprocess.Popen, timeout_s: float
             txt = port_file.read_text(encoding="utf-8").strip()
             if txt.startswith("/dev/pts/") and Path(txt).exists():
                 return txt
-        time.sleep(0.05)
+        time.sleep(0.02)
     raise TimeoutError("Tiempo agotado esperando el puerto UART virtual (/dev/pts/N)")
 
 
@@ -29,7 +34,8 @@ def main():
     parser.add_argument("--mode", choices=("menu", "dual", "single"), default="menu",
                         help="menu=arranca en titulo interactivo, dual=demo 2P cable, single=demo 1P IA")
     parser.add_argument("--source", type=int, choices=(0, 1), default=0, help="Fuente inicial: 0=FPGBC#1, 1=FPGBC#2")
-    parser.add_argument("--fps", type=int, default=30, help="Limite de cuadros/s en tiempo real (0=sin limite)")
+    parser.add_argument("--fps", type=int, default=60, help="Limite de cuadros/s de simulacion (0=sin limite)")
+    parser.add_argument("--baud", type=int, default=921600, help="Baudrate del canal de telemetria (default 921600)")
     parser.add_argument("--no-gui", action="store_true", help="Ejecuta solo simulador + PTY (para depuracion)")
     parser.add_argument("--no-auto", action="store_true", help="Desactiva manos virtuales automaticas")
     parser.add_argument("--screenshot", type=Path, default=None, help="Opcional: captura PNG en vivo desde la GUI")
@@ -48,6 +54,7 @@ def main():
             "--mode", args.mode,
             "--source", str(args.source),
             "--fps", str(args.fps),
+            "--telem-baud", str(args.baud),
             "--port-file", str(port_file),
         ]
         if args.no_auto:
@@ -67,12 +74,16 @@ def main():
 
         try:
             port = wait_for_port_file(port_file, sim_proc)
-            print(f"[uart_bridge] Puerto UART virtual listo: {port} (57600 baudios, 8N1)", flush=True)
+            print(
+                f"[uart_bridge] Puerto UART virtual listo: {port} "
+                f"(telemetria {args.baud} 8N1 | GB Link 57600 8N1)",
+                flush=True,
+            )
 
             if args.no_gui:
                 print(
                     f"[uart_bridge] Modo solo-simulador activo. Conecta el visualizador aparte con:\n"
-                    f"  python3 visual/pong_viewer.py --port {port}",
+                    f"  python3 visual/pong_viewer.py --port {port} --baud {args.baud}",
                     flush=True,
                 )
                 sim_proc.wait()
@@ -82,7 +93,7 @@ def main():
             gui_cmd = [
                 sys.executable, str(viewer_py),
                 "--port", port,
-                "--baud", "57600",
+                "--baud", str(args.baud),
                 "--screenshot-pkts", str(args.screenshot_pkts),
             ]
             if args.screenshot is not None:

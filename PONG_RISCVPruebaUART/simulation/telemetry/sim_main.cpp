@@ -1,15 +1,16 @@
 // ============================================================================
-// sim_main.cpp - Simulador RTL en tiempo real (Verilator) + Puente UART PTY
+// sim_main.cpp - Simulador RTL optimizado en tiempo real (Verilator) + PTY
+//
+// Canal GB Link interno entre FPGBC #1 y #2: SIEMPRE 57600 8N1 (no modificado).
+// Canal virtual de telemetria PONG-UART-TLM v2: configurable (--telem-baud,
+// default 921600 8N1) para alcanzar >= 45-60 FPS estables sin perder fidelidad.
 //
 // Soporta 3 modos de arranque:
 //   --mode menu   (default interactivo): arranca en la pantalla original de
 //                 titulo "P O N G / FPGBC" permitiendo navegar libremente
 //                 CONTRA IA (FACIL/NORMAL/DIFICIL) y 1 VS 1 (LOCAL/CABLE).
-//                 Al entrar a 1 VS 1 -> CABLE en FPGBC #1, la FPGBC #2 entra
-//                 automaticamente a CABLE para completar el enlace UART real.
-//   --mode dual   (demo continua Dual-FPGA): navega ambas consolas a 1 VS 1
-//                 CABLE y mantiene partidas continuas indefinidamente.
-//   --mode single (demo continua 1P IA): navega a CONTRA IA -> NORMAL.
+//   --mode dual   (demo continua Dual-FPGA): 1 VS 1 CABLE continuo.
+//   --mode single (demo continua 1P IA): CONTRA IA -> NORMAL.
 // ============================================================================
 #include <verilated.h>
 #include "Vpong_sim_dual_top.h"
@@ -27,6 +28,10 @@
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
+
+#ifndef DEFAULT_TELEM_BAUD
+#define DEFAULT_TELEM_BAUD 921600
+#endif
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -57,10 +62,10 @@ static constexpr uint8_t ST_LOST      = 6;
 static constexpr uint8_t ROL_MAESTRO = 2;
 static constexpr uint8_t ROL_ESCLAVO = 3;
 
-// Receptor UART 8N1 independiente @ 40 MHz / 57600 baudios (CLKS_PER_BIT=694)
+// Receptor UART 8N1 independiente sincronizado con uart_core de telemetria
 struct SoftUartRx {
-    static constexpr int CLKS_PER_BIT = 694;
-    static constexpr int HALF_BIT     = 347;
+    int      clks_per_bit = 43;
+    int      half_bit     = 21;
 
     enum State { IDLE, START, DATA, STOP };
     State    state    = IDLE;
@@ -70,19 +75,24 @@ struct SoftUartRx {
     uint64_t rx_bytes = 0;
     uint64_t rx_errs  = 0;
 
-    bool tick(uint8_t rx_line, uint8_t &out_byte) {
+    void configure(int clk_hz, int baud) {
+        clks_per_bit = (clk_hz + (baud / 2)) / baud;
+        half_bit     = clks_per_bit / 2;
+    }
+
+    inline bool tick(uint8_t rx_line, uint8_t &out_byte) {
         switch (state) {
             case IDLE:
                 if (rx_line == 0) { state = START; cnt = 0; }
                 return false;
             case START:
-                if (cnt == HALF_BIT) {
+                if (cnt == half_bit) {
                     if (rx_line == 0) { state = DATA; cnt = 0; bit_idx = 0; shift = 0; }
                     else              { state = IDLE; }
                 } else { cnt++; }
                 return false;
             case DATA:
-                if (cnt == CLKS_PER_BIT - 1) {
+                if (cnt == clks_per_bit - 1) {
                     cnt = 0;
                     shift |= static_cast<uint8_t>((rx_line & 1U) << bit_idx);
                     if (bit_idx == 7) state = STOP;
@@ -90,7 +100,7 @@ struct SoftUartRx {
                 } else { cnt++; }
                 return false;
             case STOP:
-                if (cnt == CLKS_PER_BIT - 1) {
+                if (cnt == clks_per_bit - 1) {
                     state = IDLE;
                     if (rx_line == 1) { out_byte = shift; rx_bytes++; return true; }
                     else              { rx_errs++; return false; }
@@ -101,12 +111,24 @@ struct SoftUartRx {
     }
 };
 
-static bool configure_serial_57600_8n1(int fd) {
+static speed_t baud_to_termios(int baud) {
+    switch (baud) {
+        case 57600:  return B57600;
+        case 115200: return B115200;
+        case 230400: return B230400;
+        case 460800: return B460800;
+        case 921600: return B921600;
+        default:     return B921600;
+    }
+}
+
+static bool configure_serial_8n1(int fd, int baud) {
     struct termios tio;
     if (tcgetattr(fd, &tio) != 0) return false;
     cfmakeraw(&tio);
-    cfsetispeed(&tio, B57600);
-    cfsetospeed(&tio, B57600);
+    speed_t spd = baud_to_termios(baud);
+    cfsetispeed(&tio, spd);
+    cfsetospeed(&tio, spd);
     tio.c_cflag = (tio.c_cflag & ~CSIZE) | CS8;
     tio.c_cflag &= ~(PARENB | PARODD | CSTOPB | CRTSCTS);
     tio.c_cflag |= (CLOCAL | CREAD);
@@ -115,7 +137,7 @@ static bool configure_serial_57600_8n1(int fd) {
     return tcsetattr(fd, TCSANOW, &tio) == 0;
 }
 
-static int open_pty_master(std::string &slave_path) {
+static int open_pty_master(std::string &slave_path, int baud) {
     int master_fd = posix_openpt(O_RDWR | O_NOCTTY);
     if (master_fd < 0) return -1;
     if (grantpt(master_fd) != 0 || unlockpt(master_fd) != 0) {
@@ -125,23 +147,31 @@ static int open_pty_master(std::string &slave_path) {
     char *name = ptsname(master_fd);
     if (!name) { close(master_fd); return -1; }
     slave_path = name;
-    configure_serial_57600_8n1(master_fd);
+    configure_serial_8n1(master_fd, baud);
     int flags = fcntl(master_fd, F_GETFL, 0);
     fcntl(master_fd, F_SETFL, flags | O_NONBLOCK);
     return master_fd;
 }
 
-static int open_existing_device(const std::string &path) {
+static int open_existing_device(const std::string &path, int baud) {
     int fd = open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) return -1;
-    configure_serial_57600_8n1(fd);
+    configure_serial_8n1(fd, baud);
     return fd;
 }
 
-static void write_all_nonblock(int fd, uint8_t b) {
-    if (fd < 0) return;
-    ssize_t rc = write(fd, &b, 1);
-    (void)rc;
+static void flush_pty_buffer(int fd, uint8_t *buf, int &len) {
+    if (fd < 0 || len <= 0) {
+        len = 0;
+        return;
+    }
+    ssize_t wr = write(fd, buf, static_cast<size_t>(len));
+    if (wr > 0 && wr < len) {
+        std::memmove(buf, buf + wr, static_cast<size_t>(len - wr));
+        len -= static_cast<int>(wr);
+    } else if (wr == len || (wr < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        len = 0;
+    }
 }
 
 struct ControlParser {
@@ -167,24 +197,32 @@ struct ControlParser {
     }
 };
 
-// Controlador de manos virtuales sobre btn1_n / btn2_n
+// Controlador de manos virtuales desacoplado por reloj de cuadro de cada nodo (f1_tick / f2_tick)
 struct AutoPilot {
-    bool dual_mode      = true;
-    bool enabled        = false; // true = demo automatica; false = navegacion manual por menus
-    bool peer_assist    = true;  // en modo menu: al elegir CABLE en J1, J2 se une automaticamente
-    int  menu_timer     = 0;
-    int  peer_timer     = 0;
-    int  serve_wait     = 0;
-    int  over_wait      = 0;
-    uint32_t rally_tick = 0;
-    bool prev_cable_ok  = true;
+    bool     dual_mode     = true;
+    bool     enabled       = false; // true = demo automatica; false = navegacion manual por menus
+    bool     peer_assist   = true;  // en modo menu: al elegir CABLE en J1, J2 se une automaticamente
+    int      menu_timer1   = 0;
+    int      menu_timer2   = 0;
+    int      peer_timer    = 0;
+    int      serve_wait    = 0;
+    int      over_wait     = 0;
+    uint32_t lost_tick1    = 0;
+    uint32_t lost_tick2    = 0;
+    uint32_t rally_tick1   = 0;
+    uint32_t rally_tick2   = 0;
+    bool     prev_cable_ok = true;
 
     void reset() {
-        menu_timer = 0;
-        peer_timer = 0;
-        serve_wait = 0;
-        over_wait  = 0;
-        rally_tick = 0;
+        menu_timer1 = 0;
+        menu_timer2 = 0;
+        peer_timer  = 0;
+        serve_wait  = 0;
+        over_wait   = 0;
+        lost_tick1  = 0;
+        lost_tick2  = 0;
+        rally_tick1 = 0;
+        rally_tick2 = 0;
     }
 
     static uint8_t cable_menu_step(int timer) {
@@ -202,48 +240,47 @@ struct AutoPilot {
 
     void compute(uint8_t st1, uint8_t st2, uint8_t role1, uint8_t role2,
                  uint8_t p1y, uint8_t p2y, uint8_t bx_b32, uint8_t by_b32,
-                 bool cable_ok, uint8_t manual_b2, uint8_t &b1, uint8_t &b2) {
-        b1 = 0;
-        b2 = 0;
-
-        if (cable_ok && !prev_cable_ok) {
-            menu_timer = 0;
-            peer_timer = 0;
+                 bool cable_ok, uint8_t manual_b2, bool f1_tick, bool f2_tick,
+                 uint8_t &b1_io, uint8_t &b2_io) {
+        if (!cable_ok && prev_cable_ok) {
+            peer_timer  = 0;
+            menu_timer1 = 0;
+            menu_timer2 = 0;
+            lost_tick1  = 0;
+            lost_tick2  = 0;
         }
         prev_cable_ok = cable_ok;
 
-        // Modo manual interactivo: el usuario navega todos los menus libremente.
-        // Si entra a 1 VS 1 -> CABLE en FPGBC #1, FPGBC #2 se une por cable real.
         if (!enabled) {
-            if (peer_assist && cable_ok) {
-                if (st1 == ST_LINK_WAIT && st2 == ST_TITLE) {
-                    peer_timer++;
-                    b2 = cable_menu_step(peer_timer);
-                    if (peer_timer > 36) peer_timer = 0;
-                    return;
-                }
-                if (st1 == ST_LINK_WAIT && st2 == ST_LOST) {
-                    peer_timer++;
-                    if ((peer_timer & 3) == 0) b2 = BTN_SELECT;
-                    return;
-                }
-                peer_timer = 0;
-
-                // En partida 1 VS 1 por cable, si no hay teclas manuales para J2,
-                // la segunda consola mueve su paleta para poder jugar una persona sola
-                bool cable_match = (role1 == ROL_MAESTRO && role2 == ROL_ESCLAVO) ||
-                                   (role1 == ROL_ESCLAVO && role2 == ROL_MAESTRO);
-                if (cable_match && manual_b2 == 0) {
-                    bool n2_is_p1 = (role2 == ROL_MAESTRO);
-                    uint8_t m_st  = n2_is_p1 ? st2 : st1;
-                    if (m_st == ST_PLAY) {
-                        rally_tick++;
-                        int ball_y = static_cast<int>(by_b32) - 32;
-                        int err    = ((rally_tick / 120U) % 3U == 1U) ? 20 : 0;
-                        int cy     = static_cast<int>(n2_is_p1 ? p1y : p2y) + 16;
-                        int ty     = ball_y + 4 + err;
-                        if (ty < cy - 3)      b2 = BTN_UP;
-                        else if (ty > cy + 3) b2 = BTN_DOWN;
+            // Modo interactivo (menu): J1 lo controla el usuario; J2 asiste si J1 elige CABLE
+            if (f1_tick) b1_io = 0;
+            if (f2_tick) {
+                b2_io = 0;
+                if (peer_assist && cable_ok) {
+                    if (st1 == ST_LINK_WAIT && st2 == ST_TITLE) {
+                        peer_timer++;
+                        b2_io = cable_menu_step(peer_timer);
+                        if (peer_timer > 36) peer_timer = 0;
+                    } else if (st1 == ST_LINK_WAIT && st2 == ST_LOST) {
+                        peer_timer++;
+                        if ((peer_timer & 3) < 2) b2_io = BTN_SELECT;
+                    } else {
+                        peer_timer = 0;
+                        bool cable_match = (role1 == ROL_MAESTRO && role2 == ROL_ESCLAVO) ||
+                                           (role1 == ROL_ESCLAVO && role2 == ROL_MAESTRO);
+                        if (cable_match && manual_b2 == 0) {
+                            bool n2_is_p1 = (role2 == ROL_MAESTRO);
+                            uint8_t m_st  = n2_is_p1 ? st2 : st1;
+                            if (m_st == ST_PLAY) {
+                                rally_tick2++;
+                                int ball_y = static_cast<int>(by_b32) - 32;
+                                int err    = ((rally_tick2 / 120U) % 3U == 1U) ? 20 : 0;
+                                int cy     = static_cast<int>(n2_is_p1 ? p1y : p2y) + 16;
+                                int ty     = ball_y + 4 + err;
+                                if (ty < cy - 3)      b2_io = BTN_UP;
+                                else if (ty > cy + 3) b2_io = BTN_DOWN;
+                            }
+                        }
                     }
                 }
             }
@@ -252,128 +289,161 @@ struct AutoPilot {
 
         // Modo demo continua (dual o single)
         if (dual_mode) {
-            if (cable_ok && (st1 == ST_LOST || st2 == ST_LOST)) {
-                if ((rally_tick & 3U) == 0U) {
-                    if (st1 == ST_LOST) b1 |= BTN_SELECT;
-                    if (st2 == ST_LOST) b2 |= BTN_SELECT;
-                }
-                rally_tick++;
-                menu_timer = 0;
-                return;
-            }
-
-            if (st1 == ST_TITLE || st2 == ST_TITLE) {
-                serve_wait = 0;
-                over_wait  = 0;
-                menu_timer++;
-                uint8_t mask = cable_menu_step(menu_timer);
-                if (menu_timer > 36) menu_timer = 0;
-                if (st1 == ST_TITLE) b1 = mask;
-                if (st2 == ST_TITLE) b2 = mask;
-                return;
-            }
-
-            if (st1 == ST_LINK_WAIT || st2 == ST_LINK_WAIT) {
-                menu_timer = 0;
-                return;
-            }
-
+            bool any_menu_wait = (st1 == ST_TITLE || st2 == ST_TITLE ||
+                                  st1 == ST_LOST  || st2 == ST_LOST  ||
+                                  st1 == ST_LINK_WAIT || st2 == ST_LINK_WAIT);
             bool n1_master = (role1 == ROL_MAESTRO) || (role2 == ROL_ESCLAVO);
+            bool n2_master = (role2 == ROL_MAESTRO) || (role1 == ROL_ESCLAVO);
             uint8_t m_st   = n1_master ? st1 : st2;
 
-            if (m_st == ST_SERVE) {
-                over_wait = 0;
-                serve_wait++;
-                if (serve_wait >= 14 && serve_wait <= 16) {
-                    if (n1_master) b1 |= BTN_START;
-                    else           b2 |= BTN_START;
+            if (f1_tick) {
+                b1_io = 0;
+                if (cable_ok && st1 == ST_LOST) {
+                    lost_tick1++;
+                    if ((lost_tick1 & 3U) < 2U) b1_io = BTN_SELECT;
+                    menu_timer1 = 0;
+                } else if (cable_ok && st1 == ST_TITLE) {
+                    lost_tick1 = 0;
+                    menu_timer1++;
+                    b1_io = cable_menu_step(menu_timer1);
+                    if (menu_timer1 > 36) menu_timer1 = 0;
+                } else {
+                    lost_tick1  = 0;
+                    menu_timer1 = 0;
+                    if (!any_menu_wait) {
+                        if (m_st == ST_SERVE) {
+                            if (n1_master) {
+                                over_wait = 0;
+                                serve_wait++;
+                                if (serve_wait >= 14 && serve_wait <= 16) b1_io = BTN_START;
+                                if (serve_wait > 24) serve_wait = 0;
+                            }
+                        } else if (m_st == ST_OVER) {
+                            if (n1_master) {
+                                serve_wait = 0;
+                                over_wait++;
+                                if (over_wait >= 35 && over_wait <= 37) b1_io = BTN_START;
+                                if (over_wait > 45) over_wait = 0;
+                            }
+                        } else if (m_st == ST_PLAY) {
+                            if (n1_master) { serve_wait = 0; over_wait = 0; }
+                            rally_tick1++;
+                            int ball_x = static_cast<int>(bx_b32) - 32;
+                            int ball_y = static_cast<int>(by_b32) - 32;
+                            if (n1_master) {
+                                int err1 = ((rally_tick1 / 110U) % 3U == 1U) ? 24 : 0;
+                                int c1   = static_cast<int>(p1y) + 16;
+                                int t1   = (ball_x < 105) ? (ball_y + 4 + err1) : 78;
+                                if (t1 < c1 - 3)      b1_io = BTN_UP;
+                                else if (t1 > c1 + 3) b1_io = BTN_DOWN;
+                            } else {
+                                int err2 = ((rally_tick1 / 130U) % 3U == 2U) ? -24 : 0;
+                                int c2   = static_cast<int>(p2y) + 16;
+                                int t2   = (ball_x > 55) ? (ball_y + 4 + err2) : 78;
+                                if (t2 < c2 - 3)      b1_io = BTN_UP;
+                                else if (t2 > c2 + 3) b1_io = BTN_DOWN;
+                            }
+                        }
+                    }
                 }
-                if (serve_wait > 24) serve_wait = 0;
-                return;
             }
 
-            if (m_st == ST_OVER) {
-                serve_wait = 0;
-                over_wait++;
-                if (over_wait >= 35 && over_wait <= 37) {
-                    if (n1_master) b1 |= BTN_START;
-                    else           b2 |= BTN_START;
+            if (f2_tick) {
+                b2_io = 0;
+                if (cable_ok && st2 == ST_LOST) {
+                    lost_tick2++;
+                    if ((lost_tick2 & 3U) < 2U) b2_io = BTN_SELECT;
+                    menu_timer2 = 0;
+                } else if (cable_ok && st2 == ST_TITLE) {
+                    lost_tick2 = 0;
+                    menu_timer2++;
+                    b2_io = cable_menu_step(menu_timer2);
+                    if (menu_timer2 > 36) menu_timer2 = 0;
+                } else {
+                    lost_tick2  = 0;
+                    menu_timer2 = 0;
+                    if (!any_menu_wait) {
+                        if (m_st == ST_SERVE) {
+                            if (!n1_master && n2_master) {
+                                over_wait = 0;
+                                serve_wait++;
+                                if (serve_wait >= 14 && serve_wait <= 16) b2_io = BTN_START;
+                                if (serve_wait > 24) serve_wait = 0;
+                            }
+                        } else if (m_st == ST_OVER) {
+                            if (!n1_master && n2_master) {
+                                serve_wait = 0;
+                                over_wait++;
+                                if (over_wait >= 35 && over_wait <= 37) b2_io = BTN_START;
+                                if (over_wait > 45) over_wait = 0;
+                            }
+                        } else if (m_st == ST_PLAY) {
+                            if (!n1_master && n2_master) { serve_wait = 0; over_wait = 0; }
+                            rally_tick2++;
+                            int ball_x = static_cast<int>(bx_b32) - 32;
+                            int ball_y = static_cast<int>(by_b32) - 32;
+                            if (!n1_master && n2_master) {
+                                int err1 = ((rally_tick2 / 110U) % 3U == 1U) ? 24 : 0;
+                                int c1   = static_cast<int>(p1y) + 16;
+                                int t1   = (ball_x < 105) ? (ball_y + 4 + err1) : 78;
+                                if (t1 < c1 - 3)      b2_io = BTN_UP;
+                                else if (t1 > c1 + 3) b2_io = BTN_DOWN;
+                            } else {
+                                int err2 = ((rally_tick2 / 130U) % 3U == 2U) ? -24 : 0;
+                                int c2   = static_cast<int>(p2y) + 16;
+                                int t2   = (ball_x > 55) ? (ball_y + 4 + err2) : 78;
+                                if (t2 < c2 - 3)      b2_io = BTN_UP;
+                                else if (t2 > c2 + 3) b2_io = BTN_DOWN;
+                            }
+                        }
+                    }
                 }
-                if (over_wait > 45) over_wait = 0;
-                return;
-            }
-
-            if (m_st == ST_PLAY) {
-                serve_wait = 0;
-                over_wait  = 0;
-                rally_tick++;
-                int ball_x = static_cast<int>(bx_b32) - 32;
-                int ball_y = static_cast<int>(by_b32) - 32;
-                int target_y = ball_y + 4;
-
-                int err1 = ((rally_tick / 110U) % 3U == 1U) ? 24 : 0;
-                int err2 = ((rally_tick / 130U) % 3U == 2U) ? -24 : 0;
-                int c1   = static_cast<int>(p1y) + 16;
-                int c2   = static_cast<int>(p2y) + 16;
-
-                uint8_t mb = 0, sb = 0;
-                int t1 = (ball_x < 105) ? (target_y + err1) : 78;
-                int t2 = (ball_x > 55)  ? (target_y + err2) : 78;
-
-                if (t1 < c1 - 3)      mb = BTN_UP;
-                else if (t1 > c1 + 3) mb = BTN_DOWN;
-                if (t2 < c2 - 3)      sb = BTN_UP;
-                else if (t2 > c2 + 3) sb = BTN_DOWN;
-
-                if (n1_master) { b1 = mb; b2 = sb; }
-                else           { b1 = sb; b2 = mb; }
             }
         } else {
-            if (st1 == ST_TITLE) {
-                serve_wait = 0;
-                over_wait  = 0;
-                menu_timer++;
-                int phase = (menu_timer - 1) % 6;
-                int step  = (menu_timer - 1) / 6;
-                if (phase < 2 && (step == 1 || step == 2)) b1 = BTN_START;
-                if (step > 4) menu_timer = 0;
-                return;
-            }
-            if (st1 == ST_SERVE) {
-                over_wait = 0;
-                serve_wait++;
-                if (serve_wait >= 12 && serve_wait <= 14) b1 |= BTN_START;
-                if (serve_wait > 22) serve_wait = 0;
-                return;
-            }
-            if (st1 == ST_OVER) {
-                serve_wait = 0;
-                over_wait++;
-                if (over_wait >= 35 && over_wait <= 37) b1 |= BTN_START;
-                if (over_wait > 45) over_wait = 0;
-                return;
-            }
-            if (st1 == ST_PLAY) {
-                serve_wait = 0;
-                over_wait  = 0;
-                rally_tick++;
-                int ball_y = static_cast<int>(by_b32) - 32;
-                int err1   = ((rally_tick / 150U) % 5U == 2U) ? 20 : 0;
-                int c1     = static_cast<int>(p1y) + 16;
-                int t1     = ball_y + 4 + err1;
-                if (t1 < c1 - 3)      b1 = BTN_UP;
-                else if (t1 > c1 + 3) b1 = BTN_DOWN;
+            if (f2_tick) b2_io = 0;
+            if (f1_tick) {
+                b1_io = 0;
+                if (st1 == ST_TITLE) {
+                    serve_wait = 0;
+                    over_wait  = 0;
+                    menu_timer1++;
+                    int phase = (menu_timer1 - 1) % 6;
+                    int step  = (menu_timer1 - 1) / 6;
+                    if (phase < 2 && (step == 1 || step == 2)) b1_io = BTN_START;
+                    if (step > 4) menu_timer1 = 0;
+                } else if (st1 == ST_SERVE) {
+                    over_wait = 0;
+                    serve_wait++;
+                    if (serve_wait >= 12 && serve_wait <= 14) b1_io = BTN_START;
+                    if (serve_wait > 22) serve_wait = 0;
+                } else if (st1 == ST_OVER) {
+                    serve_wait = 0;
+                    over_wait++;
+                    if (over_wait >= 35 && over_wait <= 37) b1_io = BTN_START;
+                    if (over_wait > 45) over_wait = 0;
+                } else if (st1 == ST_PLAY) {
+                    serve_wait = 0;
+                    over_wait  = 0;
+                    rally_tick1++;
+                    int ball_y = static_cast<int>(by_b32) - 32;
+                    int err1   = ((rally_tick1 / 150U) % 5U == 2U) ? 20 : 0;
+                    int c1     = static_cast<int>(p1y) + 16;
+                    int t1     = ball_y + 4 + err1;
+                    if (t1 < c1 - 3)      b1_io = BTN_UP;
+                    else if (t1 > c1 + 3) b1_io = BTN_DOWN;
+                }
             }
         }
     }
 };
 
 int main(int argc, char **argv) {
-    std::string mode      = "menu";
-    std::string device    = "";
-    std::string port_file = "";
-    int         src_init  = 0;
-    int         target_fps = 30;
+    std::string mode       = "menu";
+    std::string device     = "";
+    std::string port_file  = "";
+    int         src_init   = 0;
+    int         target_fps = 60;
+    int         telem_baud = DEFAULT_TELEM_BAUD;
     uint64_t    max_frames = 0;
     bool        auto_flag_set = false;
     bool        auto_play = false;
@@ -385,6 +455,7 @@ int main(int argc, char **argv) {
         else if (a == "--port-file" && i + 1 < argc) port_file = argv[++i];
         else if (a == "--source" && i + 1 < argc) src_init = std::atoi(argv[++i]) ? 1 : 0;
         else if (a == "--fps" && i + 1 < argc) target_fps = std::atoi(argv[++i]);
+        else if (a == "--telem-baud" && i + 1 < argc) telem_baud = std::atoi(argv[++i]);
         else if (a == "--max-frames" && i + 1 < argc) max_frames = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--no-auto") { auto_play = false; auto_flag_set = true; }
         else if (a == "--auto")    { auto_play = true;  auto_flag_set = true; }
@@ -401,14 +472,14 @@ int main(int argc, char **argv) {
     int         pty_fd = -1;
     std::string slave_path;
     if (device.empty()) {
-        pty_fd = open_pty_master(slave_path);
+        pty_fd = open_pty_master(slave_path, telem_baud);
         if (pty_fd < 0) {
             std::perror("ERROR: No se pudo crear pseudo-terminal Linux PTY");
             return 1;
         }
     } else {
         slave_path = device;
-        pty_fd = open_existing_device(device);
+        pty_fd = open_existing_device(device, telem_baud);
         if (pty_fd < 0) {
             std::perror("ERROR: No se pudo abrir dispositivo serie virtual");
             return 1;
@@ -424,8 +495,8 @@ int main(int argc, char **argv) {
     }
 
     std::printf("VIRTUAL_UART_PORT=%s\n", slave_path.c_str());
-    std::printf("SIM_CONFIG mode=%s baud=57600 8N1 source=FPGBC#%d target_fps=%d auto=%d\n",
-                mode.c_str(), src_init + 1, target_fps, auto_play ? 1 : 0);
+    std::printf("SIM_CONFIG mode=%s link_baud=57600 telem_baud=%d 8N1 source=FPGBC#%d target_fps=%d auto=%d\n",
+                mode.c_str(), telem_baud, src_init + 1, target_fps, auto_play ? 1 : 0);
     std::fflush(stdout);
 
     Verilated::commandArgs(argc, argv);
@@ -444,7 +515,8 @@ int main(int argc, char **argv) {
     pilot.dual_mode = (mode != "single");
     pilot.enabled   = auto_play;
 
-    SoftUartRx    uart_rx;
+    SoftUartRx uart_rx;
+    uart_rx.configure(40000000, telem_baud);
     ControlParser ctrl;
 
     top->clk             = 0;
@@ -464,11 +536,21 @@ int main(int argc, char **argv) {
     uint64_t link_oe_errs = 0;
     uint64_t bus_faults   = 0;
     int      tx_pkt_pos   = 0;
+    int      tx_pkt_end   = 0;
     uint8_t  tx_pkt_id    = 0;
     uint8_t  prev_tx_byte = 0;
 
-    auto t_start      = std::chrono::steady_clock::now();
-    auto t_last_frame = t_start;
+    uint8_t  pty_tx_buf[64];
+    int      pty_tx_len   = 0;
+    bool     ctrl_dirty   = false;
+    uint8_t  last_ab1     = 0;
+    uint8_t  last_ab2     = 0;
+
+    auto t_start       = std::chrono::steady_clock::now();
+    auto next_deadline = t_start;
+    const auto frame_period = (target_fps > 0)
+        ? std::chrono::microseconds(1000000 / target_fps)
+        : std::chrono::microseconds(0);
 
     while (!g_stop && !Verilated::gotFinish()) {
         if ((total_cycles & 4095ULL) == 0ULL && pty_fd >= 0) {
@@ -477,6 +559,7 @@ int main(int argc, char **argv) {
             for (ssize_t i = 0; i < n; ++i) {
                 uint8_t cmd = 0, arg = 0;
                 if (ctrl.feed(rxbuf[i], cmd, arg)) {
+                    ctrl_dirty = true;
                     switch (cmd) {
                         case 0x01: manual_b1 = arg; break;
                         case 0x02: manual_b2 = arg; break;
@@ -491,6 +574,8 @@ int main(int argc, char **argv) {
                         case 0x07:
                             reset_cycles = 20;
                             pilot.reset();
+                            last_ab1 = 0;
+                            last_ab2 = 0;
                             break;
                         case 0x08:
                             sync_bg_hold = 2;
@@ -500,6 +585,14 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (ctrl_dirty) {
+                ctrl_dirty          = false;
+                top->cable_ok       = cable_ok ? 1 : 0;
+                top->telem_src_sel  = telem_src;
+                top->auto_play_flag = pilot.enabled ? 1 : 0;
+                top->btn1_n         = static_cast<uint8_t>(~(last_ab1 | manual_b1));
+                top->btn2_n         = static_cast<uint8_t>(~(last_ab2 | manual_b2));
+            }
         }
 
         if (reset_cycles > 0) {
@@ -508,13 +601,18 @@ int main(int argc, char **argv) {
         } else {
             top->resetn = 1;
         }
-        top->cable_ok        = cable_ok ? 1 : 0;
-        top->telem_src_sel   = telem_src;
-        top->auto_play_flag  = pilot.enabled ? 1 : 0;
-        top->sync_bg_pulse   = (sync_bg_hold > 0) ? 1 : 0;
-        top->sync_tile_pulse = (sync_tile_hold > 0) ? 1 : 0;
-        if (sync_bg_hold > 0)   sync_bg_hold--;
-        if (sync_tile_hold > 0) sync_tile_hold--;
+        if (sync_bg_hold > 0) {
+            top->sync_bg_pulse = 1;
+            sync_bg_hold--;
+        } else {
+            top->sync_bg_pulse = 0;
+        }
+        if (sync_tile_hold > 0) {
+            top->sync_tile_pulse = 1;
+            sync_tile_hold--;
+        } else {
+            top->sync_tile_pulse = 0;
+        }
 
         top->clk = 1;
         top->eval();
@@ -525,14 +623,16 @@ int main(int argc, char **argv) {
 
             uint8_t tx_byte = 0;
             if (uart_rx.tick(top->telem_uart_tx, tx_byte)) {
-                if (prev_tx_byte == 0xAAU && tx_byte == 0x55U) {
-                    tx_pkt_pos = 1;
-                    tx_pkt_id  = 0;
-                } else if (tx_pkt_pos > 0 && tx_pkt_pos < 27) {
+                if (tx_pkt_pos == 0) {
+                    if (prev_tx_byte == 0xAAU && tx_byte == 0x55U) {
+                        tx_pkt_pos = 1;
+                        tx_pkt_id  = 0;
+                        tx_pkt_end = 0;
+                    }
+                } else {
                     tx_pkt_pos++;
                     if (tx_pkt_pos == 2) tx_pkt_id = tx_byte;
-                } else {
-                    tx_pkt_pos = 0;
+                    else if (tx_pkt_pos == 4) tx_pkt_end = 6 + static_cast<int>(tx_byte);
                 }
                 prev_tx_byte = tx_byte;
 
@@ -541,17 +641,29 @@ int main(int argc, char **argv) {
                     tx_byte ^= 0x5AU;
                     noise_inject--;
                 }
-                write_all_nonblock(pty_fd, tx_byte);
+
+                pty_tx_buf[pty_tx_len++] = tx_byte;
+                bool pkt_done = (tx_pkt_end > 6 && tx_pkt_pos >= tx_pkt_end);
+                if (pkt_done || pty_tx_len >= 60) {
+                    flush_pty_buffer(pty_fd, pty_tx_buf, pty_tx_len);
+                    if (pkt_done) {
+                        tx_pkt_pos   = 0;
+                        tx_pkt_end   = 0;
+                        tx_pkt_id    = 0;
+                        prev_tx_byte = 0;
+                    }
+                }
             }
 
             uint16_t f1 = static_cast<uint16_t>(top->status1 & 0xFFFFU);
             uint16_t f2 = static_cast<uint16_t>(top->status2 & 0xFFFFU);
-            bool tick_frame = (telem_src == 0) ? (f1 != last_f1) : (f2 != last_f2);
-            if (f1 != last_f1 || f2 != last_f2) {
+            bool f1_tick = (f1 != last_f1);
+            bool f2_tick = (f2 != last_f2);
+            bool tick_frame = (telem_src == 0) ? f1_tick : f2_tick;
+            if (f1_tick || f2_tick) {
                 last_f1 = f1;
                 last_f2 = f2;
 
-                uint8_t ab1 = 0, ab2 = 0;
                 bool n1_master = (top->n1_role == ROL_MAESTRO) || (top->n2_role == ROL_ESCLAVO);
                 uint8_t ref_p1y = n1_master ? top->n1_p1_y : top->n2_p1_y;
                 uint8_t ref_p2y = n1_master ? top->n1_p2_y : top->n2_p2_y;
@@ -561,24 +673,28 @@ int main(int argc, char **argv) {
                 pilot.compute(top->n1_game_state, top->n2_game_state,
                               top->n1_role, top->n2_role,
                               ref_p1y, ref_p2y, ref_bx, ref_by,
-                              cable_ok, manual_b2, ab1, ab2);
+                              cable_ok, manual_b2, f1_tick, f2_tick,
+                              last_ab1, last_ab2);
 
-                uint8_t b1 = static_cast<uint8_t>(ab1 | manual_b1);
-                uint8_t b2 = static_cast<uint8_t>(ab2 | manual_b2);
+                uint8_t b1 = static_cast<uint8_t>(last_ab1 | manual_b1);
+                uint8_t b2 = static_cast<uint8_t>(last_ab2 | manual_b2);
                 top->btn1_n = static_cast<uint8_t>(~b1);
                 top->btn2_n = static_cast<uint8_t>(~b2);
             }
 
             if (tick_frame) {
                 sim_frames++;
+                if (pty_tx_len > 0)
+                    flush_pty_buffer(pty_fd, pty_tx_buf, pty_tx_len);
+
                 if (target_fps > 0) {
+                    next_deadline += frame_period;
                     auto now = std::chrono::steady_clock::now();
-                    auto target_us = std::chrono::microseconds(1000000 / target_fps);
-                    auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - t_last_frame);
-                    if (elapsed < target_us) {
-                        std::this_thread::sleep_for(target_us - elapsed);
+                    if (now < next_deadline) {
+                        std::this_thread::sleep_until(next_deadline);
+                    } else if (now - next_deadline > frame_period * 2) {
+                        next_deadline = now;
                     }
-                    t_last_frame = std::chrono::steady_clock::now();
                 }
                 if (max_frames > 0 && sim_frames >= max_frames) {
                     break;
@@ -590,6 +706,9 @@ int main(int argc, char **argv) {
         top->eval();
         total_cycles++;
     }
+
+    if (pty_tx_len > 0)
+        flush_pty_buffer(pty_fd, pty_tx_buf, pty_tx_len);
 
     auto t_end = std::chrono::steady_clock::now();
     double secs = std::chrono::duration<double>(t_end - t_start).count();

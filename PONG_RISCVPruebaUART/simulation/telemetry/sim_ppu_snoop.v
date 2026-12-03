@@ -29,7 +29,6 @@ module sim_ppu_snoop (
     input  wire [4:0]  bg_rd_row_i,
     input  wire [4:0]  bg_rd_col_i,
     output wire [7:0]  bg_rd_data_o,
-    output wire        bg_row_empty_o,
     input  wire [5:0]  tile_rd_idx_i,
     input  wire [3:0]  tile_rd_byte_i,
     output wire [7:0]  tile_rd_data_o,
@@ -48,9 +47,9 @@ module sim_ppu_snoop (
     output wire [7:0]  ball_y_b32,
     output reg  [3:0]  score1,
     output reg  [3:0]  score2,
-    output wire [2:0]  game_state,
-    output wire [1:0]  role_out,
-    output wire [2:0]  over_result,
+    output reg  [2:0]  game_state,
+    output reg  [1:0]  role_out,
+    output reg  [2:0]  over_result,
     output wire [15:0] frame_seq,
     output reg         frame_pulse
 );
@@ -95,33 +94,10 @@ module sim_ppu_snoop (
     reg [15:0] prev_frame_seq;
     reg [7:0]  prev_ball_x_b32;
     reg [7:0]  prev_ball_y_b32;
-    reg        ball_static;
 
     // Lectura combinacional de TILE_RAM y BG_MAP para empaquetado de telemetria
     assign bg_rd_data_o   = bg_map[{bg_rd_row_i, bg_rd_col_i}];
     assign tile_rd_data_o = tile_ram[{tile_rd_idx_i, tile_rd_byte_i}];
-
-    // Detecta si la fila consultada (20 columnas visibles) esta completamente vacia
-    assign bg_row_empty_o = (bg_map[{bg_rd_row_i, 5'd0}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd1}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd2}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd3}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd4}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd5}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd6}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd7}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd8}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd9}]  == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd10}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd11}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd12}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd13}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd14}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd15}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd16}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd17}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd18}] == 8'd0) &&
-                            (bg_map[{bg_rd_row_i, 5'd19}] == 8'd0);
 
     // Extraccion directa de sprites desde OAM (SPR_P1=0, SPR_P2=4, SPR_BALL=8)
     assign p1_vis     = oam[0][31];
@@ -138,45 +114,15 @@ module sim_ppu_snoop (
 
     assign frame_seq  = status_out[15:0];
 
-    // Decodificacion de estado, rol y resultado directamente desde BG_MAP
-    wire [7:0] bg_s1 = bg_map[1 * 32 + 6];
-    wire [7:0] bg_s2 = bg_map[1 * 32 + 13];
-
-    wire is_title     = (bg_map[2 * 32 + 6] == TILE_P) && (bg_map[2 * 32 + 8] == TILE_O);
-    wire is_link_wait = (bg_map[6 * 32 + 5] == TILE_C) && (bg_map[6 * 32 + 6] == TILE_O);
-    wire is_lost      = (bg_map[6 * 32 + 4] == TILE_S) && (bg_map[6 * 32 + 5] == TILE_I);
-    wire is_pause     = (bg_map[8 * 32 + 8] == TILE_P) && (bg_map[8 * 32 + 9] == TILE_A);
-
-    wire is_over_win  = (bg_map[6 * 32 + 6] == TILE_G) && (bg_map[6 * 32 + 10] == TILE_S);
-    wire is_over_lose = (bg_map[6 * 32 + 6] == TILE_P) && (bg_map[6 * 32 + 7] == TILE_E);
-    wire is_over_j1   = (bg_map[6 * 32 + 6] == TILE_G) && (bg_map[6 * 32 + 12] == (TILE_DIGIT0 + 8'd1));
-    wire is_over_j2   = (bg_map[6 * 32 + 6] == TILE_G) && (bg_map[6 * 32 + 12] == (TILE_DIGIT0 + 8'd2));
-    wire is_over      = is_over_win | is_over_lose | is_over_j1 | is_over_j2;
-    wire has_field    = (bg_map[2 * 32 + 0] == TILE_WALL);
-
-    wire is_master    = (bg_map[0 * 32 + 6]  == TILE_T) && (bg_map[0 * 32 + 7]  == TILE_U);
-    wire is_slave     = (bg_map[0 * 32 + 13] == TILE_T) && (bg_map[0 * 32 + 14] == TILE_U);
-    wire is_local     = (bg_map[0 * 32 + 5]  == TILE_J) && (bg_map[0 * 32 + 6]  == (TILE_DIGIT0 + 8'd1));
-
-    assign role_out = is_master ? 2'd2 :
-                      is_slave  ? 2'd3 :
-                      is_local  ? 2'd1 : 2'd0;
-
-    assign over_result = is_over_win  ? 3'd1 :
-                         is_over_lose ? 3'd2 :
-                         is_over_j1   ? 3'd3 :
-                         is_over_j2   ? 3'd4 : 3'd0;
-
-    assign game_state = is_title     ? 3'd0 :
-                        is_link_wait ? 3'd5 :
-                        is_lost      ? 3'd6 :
-                        is_pause     ? 3'd3 :
-                        is_over      ? 3'd4 :
-                        (has_field && ball_static && ball_x_b32 == 8'd108 && ball_y_b32 == 8'd108) ? 3'd1 :
-                        has_field    ? 3'd2 : 3'd0;
-
     wire [17:0] bg_ack_mask   = (bg_ack_valid_i && bg_ack_row_i < 5'd18) ? (18'd1 << bg_ack_row_i) : 18'd0;
     wire [63:0] tile_ack_mask = tile_ack_valid_i ? (64'd1 << tile_ack_idx_i) : 64'd0;
+
+    // Variables locales usadas solo al cerrar cuadro (frame_pulse) para evitar
+    // evaluacion combinacional de 25 lecturas de bg_map en cada ciclo de 40 MHz.
+    reg [7:0] bg_s1, bg_s2;
+    reg       is_title, is_link_wait, is_lost, is_pause;
+    reg       is_over_win, is_over_lose, is_over_j1, is_over_j2, is_over, has_field;
+    reg       is_master, is_slave, is_local, ball_static_next;
 
     integer i;
     always @(posedge clk) begin
@@ -196,9 +142,11 @@ module sim_ppu_snoop (
             frame_pulse      <= 1'b0;
             score1           <= 4'd0;
             score2           <= 4'd0;
+            game_state       <= 3'd0;
+            role_out         <= 2'd0;
+            over_result      <= 3'd0;
             prev_ball_x_b32  <= 8'd0;
             prev_ball_y_b32  <= 8'd0;
-            ball_static      <= 1'b1;
         end else begin
             frame_pulse <= 1'b0;
 
@@ -232,18 +180,54 @@ module sim_ppu_snoop (
 
             // Fin de cuadro real desde hal_frame() (SYS_STATUS = 0x5047xxxx)
             if (status_out[31:16] == 16'h5047 && status_out[15:0] != prev_frame_seq) begin
-                prev_frame_seq   <= status_out[15:0];
-                frame_pulse      <= 1'b1;
-                ball_static      <= (ball_x_b32 == prev_ball_x_b32) &&
-                                    (ball_y_b32 == prev_ball_y_b32);
-                prev_ball_x_b32  <= ball_x_b32;
-                prev_ball_y_b32  <= ball_y_b32;
+                prev_frame_seq  <= status_out[15:0];
+                frame_pulse     <= 1'b1;
+                ball_static_next = (ball_x_b32 == prev_ball_x_b32) &&
+                                   (ball_y_b32 == prev_ball_y_b32);
+                prev_ball_x_b32 <= ball_x_b32;
+                prev_ball_y_b32 <= ball_y_b32;
 
                 // Publicar deltas atomicos de VRAM al cerrar el cuadro
                 bg_dirty_o       <= ((bg_dirty_o   & ~bg_ack_mask)   | bg_dirty_accum)   | (force_bg_sync_i   ? 18'h3FFFF    : 18'd0);
                 tile_dirty_o     <= ((tile_dirty_o & ~tile_ack_mask) | tile_dirty_accum) | (force_tile_sync_i ? tile_written : 64'd0);
                 bg_dirty_accum   <= 18'd0;
                 tile_dirty_accum <= 64'd0;
+
+                // Decodificacion de estado, rol, resultado y marcador solo en flanco de cuadro
+                bg_s1        = bg_map[1 * 32 + 6];
+                bg_s2        = bg_map[1 * 32 + 13];
+                is_title     = (bg_map[2 * 32 + 6] == TILE_P) && (bg_map[2 * 32 + 8] == TILE_O);
+                is_link_wait = (bg_map[6 * 32 + 5] == TILE_C) && (bg_map[6 * 32 + 6] == TILE_O);
+                is_lost      = (bg_map[6 * 32 + 4] == TILE_S) && (bg_map[6 * 32 + 5] == TILE_I);
+                is_pause     = (bg_map[8 * 32 + 8] == TILE_P) && (bg_map[8 * 32 + 9] == TILE_A);
+
+                is_over_win  = (bg_map[6 * 32 + 6] == TILE_G) && (bg_map[6 * 32 + 10] == TILE_S);
+                is_over_lose = (bg_map[6 * 32 + 6] == TILE_P) && (bg_map[6 * 32 + 7] == TILE_E);
+                is_over_j1   = (bg_map[6 * 32 + 6] == TILE_G) && (bg_map[6 * 32 + 12] == (TILE_DIGIT0 + 8'd1));
+                is_over_j2   = (bg_map[6 * 32 + 6] == TILE_G) && (bg_map[6 * 32 + 12] == (TILE_DIGIT0 + 8'd2));
+                is_over      = is_over_win | is_over_lose | is_over_j1 | is_over_j2;
+                has_field    = (bg_map[2 * 32 + 0] == TILE_WALL);
+
+                is_master    = (bg_map[0 * 32 + 6]  == TILE_T) && (bg_map[0 * 32 + 7]  == TILE_U);
+                is_slave     = (bg_map[0 * 32 + 13] == TILE_T) && (bg_map[0 * 32 + 14] == TILE_U);
+                is_local     = (bg_map[0 * 32 + 5]  == TILE_J) && (bg_map[0 * 32 + 6]  == (TILE_DIGIT0 + 8'd1));
+
+                role_out <= is_master ? 2'd2 :
+                            is_slave  ? 2'd3 :
+                            is_local  ? 2'd1 : 2'd0;
+
+                over_result <= is_over_win  ? 3'd1 :
+                               is_over_lose ? 3'd2 :
+                               is_over_j1   ? 3'd3 :
+                               is_over_j2   ? 3'd4 : 3'd0;
+
+                game_state <= is_title     ? 3'd0 :
+                              is_link_wait ? 3'd5 :
+                              is_lost      ? 3'd6 :
+                              is_pause     ? 3'd3 :
+                              is_over      ? 3'd4 :
+                              (has_field && ball_static_next && ball_x_b32 == 8'd108 && ball_y_b32 == 8'd108) ? 3'd1 :
+                              has_field    ? 3'd2 : 3'd0;
 
                 if (is_title || is_link_wait) begin
                     score1 <= 4'd0;

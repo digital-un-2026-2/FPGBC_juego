@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Protocolo binario PONG-UART-TLM v2 (STATE 0x10, TILE_RAM 0x11, BG_ROW 0x12 @ 57600 8N1)."""
+"""Protocolo binario PONG-UART-TLM v2 (STATE 0x10, TILE_RAM 0x11, BG_ROW 0x12)."""
 
 from dataclasses import dataclass
 import struct
-from typing import List, Optional, Tuple, Union
+from typing import Iterable, List, Optional, Tuple, Union
 
 SYNC0 = 0xAA
 SYNC1 = 0x55
@@ -15,7 +15,7 @@ PROTO_VERSION = 0x02
 VALID_LENS = {
     PKT_ID_STATE: (15,),
     PKT_ID_TILE: (17,),
-    PKT_ID_BGROW: (1, 21),
+    PKT_ID_BGROW: (1, 3, 5, 7, 9, 11, 13, 21),
 }
 
 CTRL_SYNC = 0xC3
@@ -54,16 +54,28 @@ OVER_NAMES = {
 }
 
 
-def crc16_ccitt(data: bytes, init: int = 0xFFFF) -> int:
-    """CRC-16/CCITT-FALSE (poly=0x1021, init=0xFFFF, sin reflexion ni xorout)."""
-    crc = init
-    for byte in data:
-        crc ^= byte << 8
+def _build_crc16_table() -> Tuple[int, ...]:
+    tbl: List[int] = []
+    for byte in range(256):
+        crc = byte << 8
         for _ in range(8):
             if crc & 0x8000:
                 crc = ((crc << 1) ^ 0x1021) & 0xFFFF
             else:
                 crc = (crc << 1) & 0xFFFF
+        tbl.append(crc)
+    return tuple(tbl)
+
+
+CRC16_TABLE = _build_crc16_table()
+
+
+def crc16_ccitt(data: bytes, init: int = 0xFFFF) -> int:
+    """CRC-16/CCITT-FALSE (poly=0x1021, init=0xFFFF, sin reflexion ni xorout)."""
+    crc = init
+    table = CRC16_TABLE
+    for byte in data:
+        crc = ((crc << 8) ^ table[((crc >> 8) ^ byte) & 0xFF]) & 0xFFFF
     return crc
 
 
@@ -125,11 +137,14 @@ class BgRowPacket:
 
 AnyTelemetryPacket = Union[PongTelemetryPacket, TileDataPacket, BgRowPacket]
 
+_STATE_STRUCT = struct.Struct("<BBBBBBBBBBBHBB")
+_CRC_STRUCT = struct.Struct("<H")
+
 
 def _wrap_frame(pkt_id: int, payload: bytes) -> bytes:
     body = bytes([pkt_id, PROTO_VERSION, len(payload)]) + payload
     crc = crc16_ccitt(body)
-    return bytes([SYNC0, SYNC1]) + body + struct.pack("<H", crc)
+    return bytes([SYNC0, SYNC1]) + body + _CRC_STRUCT.pack(crc)
 
 
 def encode_telemetry_packet(pkt: PongTelemetryPacket) -> bytes:
@@ -157,8 +172,7 @@ def encode_telemetry_packet(pkt: PongTelemetryPacket) -> bytes:
         | ((pkt.ball_s // 4) & 0x3)
     )
     scores = ((pkt.score1 & 0xF) << 4) | (pkt.score2 & 0xF)
-    payload = struct.pack(
-        "<BBBBBBBBBBBHBB",
+    payload = _STATE_STRUCT.pack(
         src_flags,
         pkt.game_state & 0xFF,
         vis_flags,
@@ -184,13 +198,26 @@ def encode_tile_packet(tile_idx: int, tile_bytes: bytes) -> bytes:
     return _wrap_frame(PKT_ID_TILE, bytes([tile_idx & 0x3F]) + tile_bytes)
 
 
-def encode_bg_row_packet(row_idx: int, tiles: Tuple[int, ...]) -> bytes:
+def encode_bg_row_packet(row_idx: int, tiles: Iterable[int]) -> bytes:
     """Codifica una fila BG_MAP (PKT_ID=0x12, 8B si vacia o 28B si tiene tiles)."""
-    if len(tiles) != 20:
+    tiles_t = tuple(tiles)
+    if len(tiles_t) != 20:
         raise ValueError("Cada fila BG_MAP tiene exactamente 20 celdas visibles")
-    if all(t == 0 for t in tiles):
+    if all(t == 0 for t in tiles_t):
         return _wrap_frame(PKT_ID_BGROW, bytes([(row_idx & 0x1F) | 0x80]))
-    return _wrap_frame(PKT_ID_BGROW, bytes([row_idx & 0x1F]) + bytes(t & 0x3F for t in tiles))
+    return _wrap_frame(PKT_ID_BGROW, bytes([row_idx & 0x1F]) + bytes(t & 0x3F for t in tiles_t))
+
+
+def encode_bg_sparse_packet(row_idx: int, changes: Iterable[Tuple[int, int]]) -> bytes:
+    """Codifica delta sparse agrupado para 1..6 celdas cambiadas en una fila (10..20B)."""
+    pairs = list(changes)
+    if not (1 <= len(pairs) <= 6):
+        raise ValueError("El paquete BG sparse admite entre 1 y 6 pares (col, tile)")
+    buf = bytearray([((row_idx & 0x1F) | 0x40)])
+    for col, tile in pairs:
+        buf.append(col & 0x1F)
+        buf.append(tile & 0x3F)
+    return _wrap_frame(PKT_ID_BGROW, bytes(buf))
 
 
 def encode_control(cmd: int, arg: int = 0) -> bytes:
@@ -201,7 +228,12 @@ def encode_control(cmd: int, arg: int = 0) -> bytes:
     return bytes([CTRL_SYNC, c, a, chk])
 
 
-def decode_body(pkt_id: int, version: int, payload: bytes) -> AnyTelemetryPacket:
+def decode_body(
+    pkt_id: int,
+    version: int,
+    payload: bytes,
+    bg_shadow: Optional[List[List[int]]] = None,
+) -> AnyTelemetryPacket:
     if version != PROTO_VERSION:
         raise ValueError(f"Version no soportada: {version}")
 
@@ -221,7 +253,7 @@ def decode_body(pkt_id: int, version: int, payload: bytes) -> AnyTelemetryPacket
             frame_seq,
             link_rx_cnt,
             link_tx_cnt,
-        ) = struct.unpack("<BBBBBBBBBBBHBB", payload)
+        ) = _STATE_STRUCT.unpack(payload)
         return PongTelemetryPacket(
             source_node=src_flags & 1,
             role=(src_flags >> 1) & 3,
@@ -260,17 +292,33 @@ def decode_body(pkt_id: int, version: int, payload: bytes) -> AnyTelemetryPacket
         hdr = payload[0]
         row = hdr & 0x1F
         if len(payload) == 1 and (hdr & 0x80):
+            if bg_shadow is not None and 0 <= row < 18:
+                bg_shadow[row] = [0] * 20
             return BgRowPacket(row_idx=row, tiles=(0,) * 20)
-        return BgRowPacket(row_idx=row, tiles=tuple(b & 0x3F for b in payload[1:21]))
+        if (hdr & 0x40) and (len(payload) & 1) == 1:
+            row_tiles = bg_shadow[row] if (bg_shadow is not None and 0 <= row < 18) else [0] * 20
+            for i in range(1, len(payload), 2):
+                col = payload[i] & 0x1F
+                val = payload[i + 1] & 0x3F
+                if col < 20:
+                    row_tiles[col] = val
+            return BgRowPacket(row_idx=row, tiles=tuple(row_tiles))
+        if len(payload) == 21:
+            row_list = [b & 0x3F for b in payload[1:21]]
+            if bg_shadow is not None and 0 <= row < 18:
+                bg_shadow[row] = row_list
+            return BgRowPacket(row_idx=row, tiles=tuple(row_list))
+        raise ValueError(f"Longitud BG_ROW invalida: len={len(payload)} hdr={hdr:#x}")
 
     raise ValueError(f"PKT_ID desconocido: {pkt_id:#x}")
 
 
 class TelemetryStreamParser:
-    """Parser multi-paquete PONG-UART-TLM v2 con CRC-16 y resincronizacion."""
+    """Parser multi-paquete PONG-UART-TLM v2 con CRC-16, deltas sparse y resincronizacion."""
 
     def __init__(self) -> None:
         self._buf = bytearray()
+        self._bg_shadow: List[List[int]] = [[0] * 20 for _ in range(18)]
         self.valid_packets = 0
         self.state_packets = 0
         self.tile_packets = 0
@@ -288,62 +336,71 @@ class TelemetryStreamParser:
         if not chunk:
             return packets
         self.bytes_received += len(chunk)
-        self._buf.extend(chunk)
+        buf = self._buf
+        buf.extend(chunk)
+        n = len(buf)
+        pos = 0
+        table = CRC16_TABLE
+        mv = memoryview(buf)
+        try:
+            while n - pos >= 2:
+                if buf[pos] != SYNC0:
+                    pos += 1
+                    self.resync_bytes += 1
+                    continue
+                if buf[pos + 1] != SYNC1:
+                    pos += 1
+                    self.resync_bytes += 1
+                    continue
+                if n - pos < 5:
+                    break
 
-        while len(self._buf) >= 2:
-            if self._buf[0] != SYNC0:
-                del self._buf[0]
-                self.resync_bytes += 1
-                continue
-            if self._buf[1] != SYNC1:
-                del self._buf[0]
-                self.resync_bytes += 1
-                continue
+                pkt_id = buf[pos + 2]
+                version = buf[pos + 3]
+                plen = buf[pos + 4]
+                allowed_lens = VALID_LENS.get(pkt_id)
+                if version != PROTO_VERSION or allowed_lens is None or plen not in allowed_lens:
+                    self.header_errors += 1
+                    pos += 1
+                    self.resync_bytes += 1
+                    continue
 
-            if len(self._buf) < 5:
-                break
+                total = 5 + plen + 2
+                if n - pos < total:
+                    break
 
-            pkt_id = self._buf[2]
-            version = self._buf[3]
-            plen = self._buf[4]
-            allowed_lens = VALID_LENS.get(pkt_id)
-            if version != PROTO_VERSION or allowed_lens is None or plen not in allowed_lens:
-                self.header_errors += 1
-                del self._buf[0]
-                self.resync_bytes += 1
-                continue
+                got_crc = buf[pos + 5 + plen] | (buf[pos + 6 + plen] << 8)
+                crc = 0xFFFF
+                for b in mv[pos + 2 : pos + 5 + plen]:
+                    crc = ((crc << 8) ^ table[((crc >> 8) ^ b) & 0xFF]) & 0xFFFF
+                if got_crc != crc:
+                    self.crc_errors += 1
+                    pos += 1
+                    self.resync_bytes += 1
+                    continue
 
-            total = 5 + plen + 2
-            if len(self._buf) < total:
-                break
+                pkt = decode_body(pkt_id, version, bytes(mv[pos + 5 : pos + 5 + plen]), self._bg_shadow)
+                pos += total
+                self.valid_packets += 1
 
-            body = bytes(self._buf[2 : 5 + plen])
-            got_crc = self._buf[5 + plen] | (self._buf[6 + plen] << 8)
-            calc_crc = crc16_ccitt(body)
-            if got_crc != calc_crc:
-                self.crc_errors += 1
-                del self._buf[0]
-                self.resync_bytes += 1
-                continue
+                if isinstance(pkt, PongTelemetryPacket):
+                    self.state_packets += 1
+                    if self._last_seq is not None and self._last_src == pkt.source_node:
+                        delta = (pkt.frame_seq - self._last_seq) & 0xFFFF
+                        if 1 < delta < 1000:
+                            self.seq_gaps += delta - 1
+                    self._last_seq = pkt.frame_seq
+                    self._last_src = pkt.source_node
+                elif isinstance(pkt, TileDataPacket):
+                    self.tile_packets += 1
+                elif isinstance(pkt, BgRowPacket):
+                    self.bg_packets += 1
 
-            pkt = decode_body(pkt_id, version, body[3:])
-            del self._buf[:total]
-            self.valid_packets += 1
-
-            if isinstance(pkt, PongTelemetryPacket):
-                self.state_packets += 1
-                if self._last_seq is not None and self._last_src == pkt.source_node:
-                    delta = (pkt.frame_seq - self._last_seq) & 0xFFFF
-                    if 1 < delta < 1000:
-                        self.seq_gaps += delta - 1
-                self._last_seq = pkt.frame_seq
-                self._last_src = pkt.source_node
-            elif isinstance(pkt, TileDataPacket):
-                self.tile_packets += 1
-            elif isinstance(pkt, BgRowPacket):
-                self.bg_packets += 1
-
-            packets.append(pkt)
+                packets.append(pkt)
+        finally:
+            mv.release()
+            if pos:
+                del buf[:pos]
 
         return packets
 
