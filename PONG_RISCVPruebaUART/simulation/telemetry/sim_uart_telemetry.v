@@ -1,29 +1,33 @@
 `timescale 1ns/1ps
 // ============================================================================
-// sim_uart_telemetry.v - Transmisor UART 57600 8N1 PONG-UART-TLM v2 (SOLO SIM)
+// sim_uart_telemetry.v - Transmisor UART 8N1 PONG-UART-TLM v2 optimizado (SOLO SIM)
 //
-// Protocolo binario PONG-UART-TLM v2 (longitud variable segun PKT_ID, 57600 8N1):
+// Protocolo binario PONG-UART-TLM v2 (longitud variable segun PKT_ID):
 //   Cabecera comun: [0]=0xAA, [1]=0x55, [2]=PKT_ID, [3]=VERSION(0x02), [4]=LEN
 //   Cola comun:     CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, LE) sobre [2..4+LEN]
 //
 //   Tipos de paquete:
-//     - PKT_ID = 0x10 (STATE/OAM, LEN=15, 22B total):
+//     - PKT_ID = 0x10 (STATE/OAM, LEN=15, 22B):
 //       sprites reales P1/P2/bola, marcador, rol, estado, frame_seq y contadores GB Link.
-//     - PKT_ID = 0x11 (TILE_RAM, LEN=17, 24B total):
+//     - PKT_ID = 0x11 (TILE_RAM, LEN=17, 24B):
 //       [5]=tile_idx (0..63), [6..21]=16 bytes 2bpp reales del tile escrito por firmware.
-//     - PKT_ID = 0x12 (BG_ROW, LEN=21 o LEN=1):
-//       * Fila con datos (28B): [5]=row_idx (0..17), [6..25]=20 indices de tile reales.
-//       * Fila vacia    ( 8B): [5]=row_idx | 0x80 (optimizacion sin perdida para filas vacias).
+//     - PKT_ID = 0x12 (BG_ROW):
+//       * Fila identica a la ya enviada     ( 0B): omitida (sin trafico redundante).
+//       * Fila vacia    (LEN=1,   hdr=0x80|row,  8B): optimizacion filas vacias.
+//       * Delta sparse  (LEN=1+2k,hdr=0x40|row, 10..20B): 1..6 pares (col, tile).
+//       * Fila completa (LEN=21,  hdr=row,      28B): [6..25]=20 indices reales.
 //
-// Usa rtl/uart/uart_core.v (40 MHz / 57600 8N1) sin tocar el enlace GB Link.
+// Usa rtl/uart/uart_core.v con baudrate exclusivo de telemetria (TELEM_BAUD),
+// completamente independiente del enlace GB Link (57600 8N1).
 // ============================================================================
 module sim_uart_telemetry #(
     parameter integer CLK_HZ = 40_000_000,
-    parameter integer BAUD   = 57_600
+    parameter integer BAUD   = 921_600
 ) (
     input  wire        clk,
     input  wire        rst,
     input  wire        trigger_i,
+    input  wire        invalidate_bg_cache_i,
 
     // Datos de estado/OAM del nodo seleccionado
     input  wire [7:0]  src_flags_i,
@@ -47,7 +51,6 @@ module sim_uart_telemetry #(
     output reg  [4:0]  bg_rd_row_o,
     output reg  [4:0]  bg_rd_col_o,
     input  wire [7:0]  bg_rd_data_i,
-    input  wire        bg_row_empty_i,
     output reg  [5:0]  tile_rd_idx_o,
     output reg  [3:0]  tile_rd_byte_o,
     input  wire [7:0]  tile_rd_data_i,
@@ -56,7 +59,7 @@ module sim_uart_telemetry #(
     output reg         tile_ack_valid_o,
     output reg  [5:0]  tile_ack_idx_o,
 
-    // Linea serie real 57600 8N1 hacia el puente PTY
+    // Linea serie real de telemetria hacia el puente PTY
     output wire        telem_uart_tx,
     output wire        telem_busy_o,
     output reg  [31:0] pkts_sent_o
@@ -68,10 +71,11 @@ module sim_uart_telemetry #(
     localparam [7:0] PKT_BGROW = 8'h12;
     localparam [7:0] PROTO_VER = 8'h02;
 
-    localparam [1:0] S_IDLE      = 2'd0,
-                     S_LOAD_TILE = 2'd1,
-                     S_LOAD_BG   = 2'd2,
-                     S_SEND      = 2'd3;
+    localparam [2:0] S_IDLE        = 3'd0,
+                     S_LOAD_TILE   = 3'd1,
+                     S_PREP_BG     = 3'd2,
+                     S_PACK_SPARSE = 3'd3,
+                     S_SEND        = 3'd4;
 
     function automatic [15:0] crc16_ccitt_byte(input [15:0] crc, input [7:0] data);
         reg [15:0] c;
@@ -86,37 +90,23 @@ module sim_uart_telemetry #(
         end
     endfunction
 
-    // Prioridad de indice mas bajo para filas BG (0..17) y tiles (0..63)
-    reg [4:0] next_bg_row;
-    reg       has_bg_dirty;
-    integer r_i;
-    always @(*) begin
-        has_bg_dirty = 1'b0;
-        next_bg_row  = 5'd0;
-        for (r_i = 17; r_i >= 0; r_i = r_i - 1) begin
-            if (bg_dirty_i[r_i]) begin
-                has_bg_dirty = 1'b1;
-                next_bg_row  = r_i[4:0];
-            end
-        end
-    end
+    wire has_tile_dirty = |tile_dirty_i;
+    wire has_bg_dirty   = |bg_dirty_i;
 
-    reg [5:0] next_tile_idx;
-    reg       has_tile_dirty;
-    integer t_i;
-    always @(*) begin
-        has_tile_dirty = 1'b0;
-        next_tile_idx  = 6'd0;
-        for (t_i = 63; t_i >= 0; t_i = t_i - 1) begin
-            if (tile_dirty_i[t_i]) begin
-                has_tile_dirty = 1'b1;
-                next_tile_idx  = t_i[5:0];
-            end
-        end
-    end
-
-    reg [1:0]  state;
+    reg [2:0]  state;
     reg        frame_pending;
+    reg        inv_req;
+    reg [5:0]  tile_scan_idx;
+    reg [4:0]  bg_scan_row;
+
+    reg [7:0]  last_sent_bg [0:359];
+    reg [8:0]  bg_cache_idx;
+    reg [4:0]  sparse_col   [0:5];
+    reg [7:0]  sparse_val   [0:5];
+    reg [4:0]  diff_cnt;
+    reg        all_zero;
+    reg [2:0]  pack_idx;
+
     reg [7:0]  pkt_buf [0:27];
     reg [4:0]  pkt_len_total;
     reg [4:0]  byte_idx;
@@ -144,13 +134,24 @@ module sim_uart_telemetry #(
         .tx_busy_o  (tx_busy)
     );
 
-    reg [15:0] crc_tmp;
+    reg [7:0] cur_bg_val;
+    reg       cur_is_diff;
+    reg       all_zero_next;
+    reg [4:0] diff_cnt_next;
+    reg [7:0] send_byte;
     integer k;
 
     always @(posedge clk) begin
         if (rst) begin
             state            <= S_IDLE;
             frame_pending    <= 1'b0;
+            inv_req          <= 1'b0;
+            tile_scan_idx    <= 6'd0;
+            bg_scan_row      <= 5'd0;
+            bg_cache_idx     <= 9'd0;
+            diff_cnt         <= 5'd0;
+            all_zero         <= 1'b1;
+            pack_idx         <= 3'd0;
             pkt_len_total    <= 5'd0;
             byte_idx         <= 5'd0;
             load_idx         <= 5'd0;
@@ -168,6 +169,12 @@ module sim_uart_telemetry #(
             tile_ack_idx_o   <= 6'd0;
             for (k = 0; k < 28; k = k + 1)
                 pkt_buf[k] <= 8'd0;
+            for (k = 0; k < 6; k = k + 1) begin
+                sparse_col[k] <= 5'd0;
+                sparse_val[k] <= 8'd0;
+            end
+            for (k = 0; k < 360; k = k + 1)
+                last_sent_bg[k] <= 8'hFF;
         end else begin
             tx_start         <= 1'b0;
             bg_ack_valid_o   <= 1'b0;
@@ -175,85 +182,72 @@ module sim_uart_telemetry #(
 
             if (trigger_i)
                 frame_pending <= 1'b1;
+            if (invalidate_bg_cache_i)
+                inv_req <= 1'b1;
 
             case (state)
                 S_IDLE: begin
-                    // Prioridad: 1) TILE_RAM pendiente, 2) filas BG_MAP sucias, 3) paquete de cuadro OAM
-                    // Durante ST_PLAY normal no hay tiles ni filas sucias -> 100% fluido (~22 FPS).
-                    if (has_tile_dirty) begin
-                        tile_rd_idx_o    <= next_tile_idx;
-                        tile_rd_byte_o   <= 4'd0;
-                        tile_ack_valid_o <= 1'b1;
-                        tile_ack_idx_o   <= next_tile_idx;
+                    // Invalidar cache sombra si se solicito Sync VRAM explicito
+                    if (inv_req) begin
+                        inv_req <= 1'b0;
+                        for (k = 0; k < 360; k = k + 1)
+                            last_sent_bg[k] <= 8'hFF;
+                    end else if (has_tile_dirty) begin
+                        // Escaneo secuencial de TILE_RAM dirty (0..63 en orden ascendente)
+                        if (tile_dirty_i[tile_scan_idx]) begin
+                            tile_rd_idx_o    <= tile_scan_idx;
+                            tile_rd_byte_o   <= 4'd0;
+                            tile_ack_valid_o <= 1'b1;
+                            tile_ack_idx_o   <= tile_scan_idx;
 
-                        pkt_buf[0] <= SYNC0;
-                        pkt_buf[1] <= SYNC1;
-                        pkt_buf[2] <= PKT_TILE;
-                        pkt_buf[3] <= PROTO_VER;
-                        pkt_buf[4] <= 8'd17;
-                        pkt_buf[5] <= {2'b00, next_tile_idx};
-
-                        crc_tmp = 16'hFFFF;
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PKT_TILE);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PROTO_VER);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, 8'd17);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, {2'b00, next_tile_idx});
-                        crc_reg  <= crc_tmp;
-                        load_idx <= 5'd0;
-                        state    <= S_LOAD_TILE;
+                            pkt_buf[0]    <= SYNC0;
+                            pkt_buf[1]    <= SYNC1;
+                            pkt_buf[2]    <= PKT_TILE;
+                            pkt_buf[3]    <= PROTO_VER;
+                            pkt_buf[4]    <= 8'd17;
+                            pkt_buf[5]    <= {2'b00, tile_scan_idx};
+                            pkt_len_total <= 5'd24;
+                            load_idx      <= 5'd0;
+                            state         <= S_LOAD_TILE;
+                        end
+                        tile_scan_idx <= tile_scan_idx + 6'd1;
                     end else if (has_bg_dirty) begin
-                        bg_rd_row_o    <= next_bg_row;
-                        bg_rd_col_o    <= 5'd0;
-                        bg_ack_valid_o <= 1'b1;
-                        bg_ack_row_o   <= next_bg_row;
-                        load_idx       <= 5'd0;
-                        state          <= S_LOAD_BG;
+                        // Escaneo secuencial de BG_MAP dirty (filas 0..17)
+                        if (bg_dirty_i[bg_scan_row]) begin
+                            bg_rd_row_o    <= bg_scan_row;
+                            bg_rd_col_o    <= 5'd0;
+                            bg_ack_valid_o <= 1'b1;
+                            bg_ack_row_o   <= bg_scan_row;
+                            load_idx       <= 5'd0;
+                            diff_cnt       <= 5'd0;
+                            all_zero       <= 1'b1;
+                            bg_cache_idx   <= ({4'b0, bg_scan_row} << 4) + ({4'b0, bg_scan_row} << 2);
+                            state          <= S_PREP_BG;
+                        end
+                        bg_scan_row <= (bg_scan_row == 5'd17) ? 5'd0 : (bg_scan_row + 5'd1);
                     end else if (frame_pending || trigger_i) begin
                         frame_pending <= 1'b0;
 
-                        pkt_buf[0]  <= SYNC0;
-                        pkt_buf[1]  <= SYNC1;
-                        pkt_buf[2]  <= PKT_STATE;
-                        pkt_buf[3]  <= PROTO_VER;
-                        pkt_buf[4]  <= 8'd15;
-                        pkt_buf[5]  <= src_flags_i;
-                        pkt_buf[6]  <= game_state_i;
-                        pkt_buf[7]  <= vis_flags_i;
-                        pkt_buf[8]  <= p1_x_i;
-                        pkt_buf[9]  <= p1_y_i;
-                        pkt_buf[10] <= p2_x_i;
-                        pkt_buf[11] <= p2_y_i;
-                        pkt_buf[12] <= ball_x_b32_i;
-                        pkt_buf[13] <= ball_y_b32_i;
-                        pkt_buf[14] <= dims_pack_i;
-                        pkt_buf[15] <= scores_i;
-                        pkt_buf[16] <= frame_seq_i[7:0];
-                        pkt_buf[17] <= frame_seq_i[15:8];
-                        pkt_buf[18] <= link_rx_cnt_i;
-                        pkt_buf[19] <= link_tx_cnt_i;
-
-                        crc_tmp = 16'hFFFF;
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PKT_STATE);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PROTO_VER);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, 8'd15);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, src_flags_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, game_state_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, vis_flags_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, p1_x_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, p1_y_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, p2_x_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, p2_y_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, ball_x_b32_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, ball_y_b32_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, dims_pack_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, scores_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, frame_seq_i[7:0]);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, frame_seq_i[15:8]);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, link_rx_cnt_i);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, link_tx_cnt_i);
-
-                        pkt_buf[20]   <= crc_tmp[7:0];
-                        pkt_buf[21]   <= crc_tmp[15:8];
+                        pkt_buf[0]    <= SYNC0;
+                        pkt_buf[1]    <= SYNC1;
+                        pkt_buf[2]    <= PKT_STATE;
+                        pkt_buf[3]    <= PROTO_VER;
+                        pkt_buf[4]    <= 8'd15;
+                        pkt_buf[5]    <= src_flags_i;
+                        pkt_buf[6]    <= game_state_i;
+                        pkt_buf[7]    <= vis_flags_i;
+                        pkt_buf[8]    <= p1_x_i;
+                        pkt_buf[9]    <= p1_y_i;
+                        pkt_buf[10]   <= p2_x_i;
+                        pkt_buf[11]   <= p2_y_i;
+                        pkt_buf[12]   <= ball_x_b32_i;
+                        pkt_buf[13]   <= ball_y_b32_i;
+                        pkt_buf[14]   <= dims_pack_i;
+                        pkt_buf[15]   <= scores_i;
+                        pkt_buf[16]   <= frame_seq_i[7:0];
+                        pkt_buf[17]   <= frame_seq_i[15:8];
+                        pkt_buf[18]   <= link_rx_cnt_i;
+                        pkt_buf[19]   <= link_tx_cnt_i;
                         pkt_len_total <= 5'd22;
                         byte_idx      <= 5'd0;
                         state         <= S_SEND;
@@ -262,90 +256,119 @@ module sim_uart_telemetry #(
 
                 S_LOAD_TILE: begin
                     pkt_buf[6 + load_idx] <= tile_rd_data_i;
-                    crc_tmp = crc16_ccitt_byte(crc_reg, tile_rd_data_i);
-                    crc_reg <= crc_tmp;
                     if (load_idx == 5'd15) begin
-                        pkt_buf[22]   <= crc_tmp[7:0];
-                        pkt_buf[23]   <= crc_tmp[15:8];
-                        pkt_len_total <= 5'd24;
-                        byte_idx      <= 5'd0;
-                        state         <= S_SEND;
+                        byte_idx <= 5'd0;
+                        state    <= S_SEND;
                     end else begin
                         load_idx       <= load_idx + 5'd1;
                         tile_rd_byte_o <= load_idx[3:0] + 4'd1;
                     end
                 end
 
-                S_LOAD_BG: begin
-                    if (load_idx == 5'd0 && bg_row_empty_i) begin
-                        // Fila completamente vacia -> paquete compacto de 8 bytes
-                        pkt_buf[0] <= SYNC0;
-                        pkt_buf[1] <= SYNC1;
-                        pkt_buf[2] <= PKT_BGROW;
-                        pkt_buf[3] <= PROTO_VER;
-                        pkt_buf[4] <= 8'd1;
-                        pkt_buf[5] <= {3'b100, bg_rd_row_o};
+                S_PREP_BG: begin
+                    cur_bg_val                 = bg_rd_data_i;
+                    pkt_buf[6 + load_idx]     <= cur_bg_val;
+                    cur_is_diff                = (cur_bg_val != last_sent_bg[bg_cache_idx]);
+                    last_sent_bg[bg_cache_idx] <= cur_bg_val;
+                    bg_cache_idx              <= bg_cache_idx + 9'd1;
 
-                        crc_tmp = 16'hFFFF;
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PKT_BGROW);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PROTO_VER);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, 8'd1);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, {3'b100, bg_rd_row_o});
-
-                        pkt_buf[6]    <= crc_tmp[7:0];
-                        pkt_buf[7]    <= crc_tmp[15:8];
-                        pkt_len_total <= 5'd8;
-                        byte_idx      <= 5'd0;
-                        state         <= S_SEND;
-                    end else if (load_idx == 5'd0) begin
-                        // Primera columna de fila no vacia (28 bytes totales)
-                        pkt_buf[0] <= SYNC0;
-                        pkt_buf[1] <= SYNC1;
-                        pkt_buf[2] <= PKT_BGROW;
-                        pkt_buf[3] <= PROTO_VER;
-                        pkt_buf[4] <= 8'd21;
-                        pkt_buf[5] <= {3'b000, bg_rd_row_o};
-                        pkt_buf[6] <= bg_rd_data_i;
-
-                        crc_tmp = 16'hFFFF;
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PKT_BGROW);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, PROTO_VER);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, 8'd21);
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, {3'b000, bg_rd_row_o});
-                        crc_tmp = crc16_ccitt_byte(crc_tmp, bg_rd_data_i);
-                        crc_reg     <= crc_tmp;
-                        load_idx    <= 5'd1;
-                        bg_rd_col_o <= 5'd1;
+                    all_zero_next = all_zero && (cur_bg_val == 8'd0);
+                    if (cur_is_diff) begin
+                        if (diff_cnt < 5'd6) begin
+                            sparse_col[diff_cnt[2:0]] <= load_idx;
+                            sparse_val[diff_cnt[2:0]] <= cur_bg_val;
+                        end
+                        diff_cnt_next = diff_cnt + 5'd1;
                     end else begin
-                        pkt_buf[6 + load_idx] <= bg_rd_data_i;
-                        crc_tmp = crc16_ccitt_byte(crc_reg, bg_rd_data_i);
-                        crc_reg <= crc_tmp;
-                        if (load_idx == 5'd19) begin
-                            pkt_buf[26]   <= crc_tmp[7:0];
-                            pkt_buf[27]   <= crc_tmp[15:8];
+                        diff_cnt_next = diff_cnt;
+                    end
+
+                    all_zero <= all_zero_next;
+                    diff_cnt <= diff_cnt_next;
+
+                    if (load_idx == 5'd19) begin
+                        if (diff_cnt_next == 5'd0) begin
+                            // Fila 100% identica a la ultima transmitida: omitir
+                            state <= S_IDLE;
+                        end else if (all_zero_next) begin
+                            // Fila completamente vacia -> paquete compacto de 8 bytes
+                            pkt_buf[0]    <= SYNC0;
+                            pkt_buf[1]    <= SYNC1;
+                            pkt_buf[2]    <= PKT_BGROW;
+                            pkt_buf[3]    <= PROTO_VER;
+                            pkt_buf[4]    <= 8'd1;
+                            pkt_buf[5]    <= {3'b100, bg_rd_row_o};
+                            pkt_len_total <= 5'd8;
+                            byte_idx      <= 5'd0;
+                            state         <= S_SEND;
+                        end else if (diff_cnt_next <= 5'd6) begin
+                            // 1..6 celdas modificadas -> paquete delta sparse agrupado
+                            pkt_buf[0]    <= SYNC0;
+                            pkt_buf[1]    <= SYNC1;
+                            pkt_buf[2]    <= PKT_BGROW;
+                            pkt_buf[3]    <= PROTO_VER;
+                            pkt_buf[4]    <= 8'd1 + ({3'b000, diff_cnt_next} << 1);
+                            pkt_buf[5]    <= {3'b010, bg_rd_row_o};
+                            pkt_len_total <= 5'd8 + (diff_cnt_next << 1);
+                            pack_idx      <= 3'd0;
+                            state         <= S_PACK_SPARSE;
+                        end else begin
+                            // >6 celdas modificadas -> fila completa de 28 bytes
+                            pkt_buf[0]    <= SYNC0;
+                            pkt_buf[1]    <= SYNC1;
+                            pkt_buf[2]    <= PKT_BGROW;
+                            pkt_buf[3]    <= PROTO_VER;
+                            pkt_buf[4]    <= 8'd21;
+                            pkt_buf[5]    <= {3'b000, bg_rd_row_o};
                             pkt_len_total <= 5'd28;
                             byte_idx      <= 5'd0;
                             state         <= S_SEND;
-                        end else begin
-                            load_idx    <= load_idx + 5'd1;
-                            bg_rd_col_o <= load_idx + 5'd1;
                         end
+                    end else begin
+                        load_idx    <= load_idx + 5'd1;
+                        bg_rd_col_o <= load_idx + 5'd1;
+                    end
+                end
+
+                S_PACK_SPARSE: begin
+                    pkt_buf[6 + ({2'b00, pack_idx} << 1)] <= {3'b000, sparse_col[pack_idx]};
+                    pkt_buf[7 + ({2'b00, pack_idx} << 1)] <= sparse_val[pack_idx];
+                    if ({2'b00, pack_idx} == (diff_cnt - 5'd1)) begin
+                        byte_idx <= 5'd0;
+                        state    <= S_SEND;
+                    end else begin
+                        pack_idx <= pack_idx + 3'd1;
                     end
                 end
 
                 S_SEND: begin
+                    // Calculo de CRC-16 incremental (1 llamada unica por cada byte UART emitido)
                     if (!tx_busy && !tx_start) begin
-                        tx_data  <= pkt_buf[byte_idx];
-                        tx_start <= 1'b1;
-                        if (byte_idx == (pkt_len_total - 5'd1)) begin
+                        if (byte_idx == 5'd0) begin
+                            send_byte = pkt_buf[0];
+                            crc_reg  <= 16'hFFFF;
+                            byte_idx <= 5'd1;
+                        end else if (byte_idx == (pkt_len_total - 5'd2)) begin
+                            send_byte = crc_reg[7:0];
+                            byte_idx <= byte_idx + 5'd1;
+                        end else if (byte_idx == (pkt_len_total - 5'd1)) begin
+                            send_byte   = crc_reg[15:8];
                             state       <= S_IDLE;
                             pkts_sent_o <= pkts_sent_o + 32'd1;
                         end else begin
+                            send_byte = pkt_buf[byte_idx];
+                            if (byte_idx >= 5'd2)
+                                crc_reg <= crc16_ccitt_byte(crc_reg, send_byte);
                             byte_idx <= byte_idx + 5'd1;
                         end
+                        tx_data  <= send_byte;
+                        tx_start <= 1'b1;
                     end
                 end
+
+                default: state <= S_IDLE;
             endcase
         end
     end
+
 endmodule

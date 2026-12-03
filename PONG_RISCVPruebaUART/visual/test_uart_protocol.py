@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas automatizadas de PONG-UART-TLM v2, PTY 57600 8N1, menus originales y Dual-FPGA."""
+"""Pruebas automatizadas de PONG-UART-TLM v2, PTY 8N1, deltas sparse, menus y Dual-FPGA."""
 
 import argparse
 import os
@@ -27,6 +27,7 @@ from protocol import (
     TileDataPacket,
     crc16_ccitt,
     encode_bg_row_packet,
+    encode_bg_sparse_packet,
     encode_control,
     encode_telemetry_packet,
     encode_tile_packet,
@@ -39,15 +40,16 @@ BTN_START = 0x40
 BTN_SELECT = 0x80
 
 
-def configure_57600_8n1(fd: int) -> None:
+def configure_pty_8n1(fd: int, baud: int = 921600) -> None:
+    baud_const = getattr(termios, f"B{baud}")
     attrs = termios.tcgetattr(fd)
     attrs[0] = 0
     attrs[1] = 0
     attrs[2] = (attrs[2] & ~termios.CSIZE) | termios.CS8 | termios.CLOCAL | termios.CREAD
     attrs[2] &= ~(termios.PARENB | termios.PARODD | termios.CSTOPB)
     attrs[3] = 0
-    attrs[4] = termios.B57600
-    attrs[5] = termios.B57600
+    attrs[4] = baud_const
+    attrs[5] = baud_const
     termios.tcsetattr(fd, termios.TCSANOW, attrs)
 
 
@@ -105,59 +107,77 @@ def test_protocol_unit() -> None:
     raw_tile = encode_tile_packet(3, bytes.fromhex("3c3c7e7effffffffffffffff7e7e3c3c"))
     raw_bg_full = encode_bg_row_packet(2, tuple([0] * 6 + [30, 0, 29, 0, 28, 0, 21] + [0] * 7))
     raw_bg_empty = encode_bg_row_packet(5, (0,) * 20)
+    raw_bg_sparse1 = encode_bg_sparse_packet(1, [(6, 7), (13, 8)])
+    raw_bg_sparse2 = encode_bg_sparse_packet(1, [(6, 9)])
 
     assert len(raw_state) == 22
     assert len(raw_tile) == 24
     assert len(raw_bg_full) == 28
     assert len(raw_bg_empty) == 8
+    assert len(raw_bg_sparse1) == 12
+    assert len(raw_bg_sparse2) == 10
     assert crc16_ccitt(raw_state[2:20]) == (raw_state[20] | (raw_state[21] << 8))
 
     bad = bytearray(raw_state)
     bad[10] ^= 0xFF
     parser = TelemetryStreamParser()
-    stream = b"\x00\xFF\xAA\x00" + bytes(bad) + raw_tile[:10] + raw_tile + raw_bg_full + raw_bg_empty + raw_state
+    stream = (
+        b"\x00\xFF\xAA\x00"
+        + bytes(bad)
+        + raw_tile[:10]
+        + raw_tile
+        + raw_bg_full
+        + raw_bg_empty
+        + raw_bg_sparse1
+        + raw_bg_sparse2
+        + raw_state
+    )
     pkts = parser.feed(stream)
-    assert len(pkts) == 4, f"Esperados 4 paquetes validos, got {len(pkts)}"
+    assert len(pkts) == 6, f"Esperados 6 paquetes validos, got {len(pkts)}"
     assert isinstance(pkts[0], TileDataPacket) and pkts[0].tile_idx == 3
     assert isinstance(pkts[1], BgRowPacket) and pkts[1].row_idx == 2 and pkts[1].tiles[6] == 30
     assert isinstance(pkts[2], BgRowPacket) and pkts[2].row_idx == 5 and all(t == 0 for t in pkts[2].tiles)
-    assert isinstance(pkts[3], PongTelemetryPacket) and pkts[3] == sample
+    assert isinstance(pkts[3], BgRowPacket) and pkts[3].tiles[6] == 7 and pkts[3].tiles[13] == 8
+    assert isinstance(pkts[4], BgRowPacket) and pkts[4].tiles[6] == 9 and pkts[4].tiles[13] == 8
+    assert isinstance(pkts[5], PongTelemetryPacket) and pkts[5] == sample
     assert parser.crc_errors >= 1 and parser.resync_bytes > 0
-    print("PASS [test_protocol_unit]: PONG-UART-TLM v2 (STATE 22B, TILE 24B, BG 28B/8B, CRC16 y resync)")
+    print("PASS [test_protocol_unit]: PONG-UART-TLM v2 (STATE 22B, TILE 24B, BG 28B/10-20B sparse/8B, CRC16 y resync)")
 
 
-def test_pty_loopback_57600() -> None:
+def test_pty_loopback(baud: int = 921600) -> None:
     master_fd, slave_fd = pty.openpty()
     slave_name = os.ttyname(slave_fd)
-    configure_57600_8n1(master_fd)
-    configure_57600_8n1(slave_fd)
+    configure_pty_8n1(master_fd, baud)
+    configure_pty_8n1(slave_fd, baud)
     try:
-        with serial.Serial(slave_name, baudrate=57600, bytesize=8, parity="N", stopbits=1, timeout=0.5) as ser:
-            assert ser.baudrate == 57600 and ser.bytesize == 8 and ser.parity == "N" and ser.stopbits == 1
+        with serial.Serial(slave_name, baudrate=baud, bytesize=8, parity="N", stopbits=1, timeout=0.5) as ser:
+            assert ser.baudrate == baud and ser.bytesize == 8 and ser.parity == "N" and ser.stopbits == 1
             parser = TelemetryStreamParser()
             raw_tile = encode_tile_packet(3, bytes.fromhex("3c3c7e7effffffffffffffff7e7e3c3c"))
             raw_row = encode_bg_row_packet(1, (0,) * 6 + (8,) + (0,) * 6 + (7,) + (0,) * 6)
+            raw_sp = encode_bg_sparse_packet(1, [(6, 9)])
             os.write(master_fd, raw_tile)
             os.write(master_fd, raw_row)
             bad = bytearray(raw_row)
             bad[8] ^= 0x55
             os.write(master_fd, bytes(bad))
-            os.write(master_fd, raw_row)
+            os.write(master_fd, raw_sp)
 
             deadline = time.monotonic() + 2.0
             got = []
             while len(got) < 3 and time.monotonic() < deadline:
-                chunk = ser.read(256)
+                chunk = ser.read(512)
                 if chunk:
                     got.extend(parser.feed(chunk))
             assert len(got) == 3 and parser.crc_errors == 1
-            print(f"PASS [test_pty_loopback_57600]: {slave_name} @ 57600 8N1 (3 OK, 1 CRC rechazado)")
+            assert isinstance(got[2], BgRowPacket) and got[2].tiles[6] == 9 and got[2].tiles[13] == 7
+            print(f"PASS [test_pty_loopback]: {slave_name} @ {baud} 8N1 (3 OK incl. sparse, 1 CRC rechazado)")
     finally:
         os.close(master_fd)
         os.close(slave_fd)
 
 
-def _start_sim(sim_bin: Path, mode: str, max_frames: int):
+def _start_sim(sim_bin: Path, mode: str, max_frames: int, baud: int = 921600):
     tmpdir = tempfile.TemporaryDirectory(prefix="pong_v2_")
     port_file = Path(tmpdir.name) / "uart.port"
     proc = subprocess.Popen(
@@ -165,6 +185,7 @@ def _start_sim(sim_bin: Path, mode: str, max_frames: int):
             str(sim_bin),
             "--mode", mode,
             "--fps", "0",
+            "--telem-baud", str(baud),
             "--max-frames", str(max_frames),
             "--port-file", str(port_file),
         ],
@@ -188,9 +209,9 @@ def _start_sim(sim_bin: Path, mode: str, max_frames: int):
     return tmpdir, proc, port
 
 
-def test_rtl_menus_and_modes(sim_bin: Path) -> None:
+def test_rtl_menus_and_modes(sim_bin: Path, baud: int = 921600) -> None:
     """Verifica todos los menus originales, dificultades, LOCAL y CABLE desde la PPU real via UART."""
-    tmpdir, proc, port = _start_sim(sim_bin, "menu", max_frames=500)
+    tmpdir, proc, port = _start_sim(sim_bin, "menu", max_frames=500, baud=baud)
     try:
         parser = TelemetryStreamParser()
         ppu = PpuFrameBuffer()
@@ -200,7 +221,7 @@ def test_rtl_menus_and_modes(sim_bin: Path) -> None:
             start_s = parser.state_packets
             end_t = time.monotonic() + timeout
             while parser.state_packets - start_s < state_steps and time.monotonic() < end_t:
-                chunk = ser.read(512)
+                chunk = ser.read(2048)
                 if not chunk:
                     continue
                 for pkt in parser.feed(chunk):
@@ -220,10 +241,9 @@ def test_rtl_menus_and_modes(sim_bin: Path) -> None:
             ser.flush()
             pump(ser, settle)
 
-        with serial.Serial(port, baudrate=57600, bytesize=8, parity="N", stopbits=1, timeout=0.05) as ser:
+        with serial.Serial(port, baudrate=baud, bytesize=8, parity="N", stopbits=1, timeout=0.02) as ser:
             ser.write(encode_control(CMD_SYNC_VRAM, 1))
             ser.flush()
-            # Esperar sincronizacion de los 42 tiles y las 18 filas del menu principal
             deadline = time.monotonic() + 20.0
             while (len(ppu.tile_loaded) < 42 or parser.state_packets < 6) and time.monotonic() < deadline:
                 pump(ser, 1, timeout=2.0)
@@ -234,51 +254,50 @@ def test_rtl_menus_and_modes(sim_bin: Path) -> None:
             assert "P O N G" in lines and "CONTRA IA" in lines and "1 VS 1" in lines and "PULSA START" in lines, lines
             save_ppu_png(Path("simulation/results/screen_01_menu_principal.png"), ppu, latest[0])
 
-            # 2. Entrar a CONTRA LA IA -> comprobar FACIL / NORMAL / DIFICIL y mover cursor
+            # 2. CONTRA LA IA -> FACIL / NORMAL / DIFICIL y mover cursor
             tap(ser, BTN_START)
             lines = "\n".join(bg_to_lines(ppu.bg_map))
             assert "CONTRA LA IA" in lines and "FACIL" in lines and "NORMAL" in lines and "DIFICIL" in lines, lines
-            tap(ser, BTN_DOWN)  # NORMAL -> DIFICIL
+            tap(ser, BTN_DOWN)
             lines = "\n".join(bg_to_lines(ppu.bg_map))
             assert "> DIFICIL" in lines, lines
             save_ppu_png(Path("simulation/results/screen_02_menu_ia_dificil.png"), ppu, latest[0])
 
             # 3. Iniciar partida CONTRA IA (DIFICIL), sacar y pausar
-            tap(ser, BTN_START)  # ST_SERVE
-            tap(ser, BTN_START, settle=10)  # ST_PLAY
+            tap(ser, BTN_START)
+            tap(ser, BTN_START, settle=10)
             assert latest[0].game_state == 2, f"Esperado ST_PLAY, got {latest[0].game_state}"
             save_ppu_png(Path("simulation/results/screen_03_partida_1p_ia.png"), ppu, latest[0])
-            tap(ser, BTN_START)  # PAUSA
+            tap(ser, BTN_START)
             lines = "\n".join(bg_to_lines(ppu.bg_map))
             assert "PAUSA" in lines and "SELECT MENU" in lines, lines
             save_ppu_png(Path("simulation/results/screen_04_pausa.png"), ppu, latest[0])
-            tap(ser, BTN_SELECT)  # Volver al titulo
+            tap(ser, BTN_SELECT)
 
-            # 4. Entrar a 1 VS 1 -> comprobar LOCAL / CABLE
+            # 4. Entrar a 1 VS 1 -> LOCAL / CABLE
             tap(ser, BTN_DOWN)
             tap(ser, BTN_START)
             lines = "\n".join(bg_to_lines(ppu.bg_map))
             assert "1 VS 1" in lines and "LOCAL" in lines and "CABLE" in lines, lines
             save_ppu_png(Path("simulation/results/screen_05_menu_1vs1.png"), ppu, latest[0])
 
-            # 5. Entrar a 1 VS 1 LOCAL -> comprobar J1 / J2 y control J2 con BTN_A
+            # 5. Entrar a 1 VS 1 LOCAL -> J1 / J2 y control J2 con BTN_A
             tap(ser, BTN_START)
             lines = "\n".join(bg_to_lines(ppu.bg_map))
             assert "J1" in lines and "J2" in lines, lines
             p2y_before = latest[0].p2_y
-            tap(ser, BTN_A, hold=6, settle=3)  # J2 arriba en LOCAL
+            tap(ser, BTN_A, hold=6, settle=3)
             assert latest[0].p2_y < p2y_before, f"J2 no subio con BTN_A ({p2y_before} -> {latest[0].p2_y})"
-            tap(ser, BTN_START, settle=8)  # Sacar en LOCAL
+            tap(ser, BTN_START, settle=8)
             save_ppu_png(Path("simulation/results/screen_06_1vs1_local.png"), ppu, latest[0])
-            tap(ser, BTN_START)   # PAUSA
-            tap(ser, BTN_SELECT)  # Volver al titulo
+            tap(ser, BTN_START)
+            tap(ser, BTN_SELECT)
 
-            # 6. Entrar a 1 VS 1 -> CABLE (CONECTANDO -> handshake real con FPGBC #2 -> JUGANDO)
+            # 6. Entrar a 1 VS 1 -> CABLE (CONECTANDO -> handshake real -> JUGANDO)
             tap(ser, BTN_DOWN)
             tap(ser, BTN_START)
             tap(ser, BTN_DOWN)
             tap(ser, BTN_START, settle=2)
-            # Guardar CONECTANDO si aun esta negociando, y esperar enlace real
             saw_connect = "CONECTANDO" in "\n".join(bg_to_lines(ppu.bg_map))
             if saw_connect:
                 save_ppu_png(Path("simulation/results/screen_07_conectando.png"), ppu, latest[0])
@@ -288,14 +307,14 @@ def test_rtl_menus_and_modes(sim_bin: Path) -> None:
             assert latest[0].role in (2, 3), f"No negocio rol Maestro/Esclavo en CABLE (rol={latest[0].role})"
             lines = "\n".join(bg_to_lines(ppu.bg_map))
             assert "TU" in lines, lines
-            tap(ser, BTN_START, settle=12)  # Sacar y jugar en 1 VS 1 CABLE
+            tap(ser, BTN_START, settle=12)
             save_ppu_png(Path("simulation/results/screen_08_1vs1_cable.png"), ppu, latest[0])
 
         proc.terminate()
         proc.communicate(timeout=5)
         print(
             f"PASS [test_rtl_menus_and_modes]: 42/42 tiles originales | menu principal, CONTRA IA (DIFICIL), "
-            f"PAUSA, 1 VS 1 LOCAL (J1/J2+BTN_A) y 1 VS 1 CABLE (handshake rol={latest[0].role_name}) verificados "
+            f"PAUSA, 1 VS 1 LOCAL (J1/J2+BTN_A) y 1 VS 1 CABLE (handshake rol={latest[0].role_name}) @ {baud} 8N1 "
             f"+ 8 capturas PNG fieles en simulation/results/"
         )
     finally:
@@ -304,8 +323,8 @@ def test_rtl_menus_and_modes(sim_bin: Path) -> None:
         tmpdir.cleanup()
 
 
-def test_rtl_dual_fpga_live(sim_bin: Path, target_frames: int = 560) -> None:
-    tmpdir, proc, port = _start_sim(sim_bin, "dual", max_frames=target_frames + 260)
+def test_rtl_dual_fpga_live(sim_bin: Path, target_frames: int = 560, baud: int = 921600) -> None:
+    tmpdir, proc, port = _start_sim(sim_bin, "dual", max_frames=target_frames + 260, baud=baud)
     try:
         parser = TelemetryStreamParser()
         ppu = PpuFrameBuffer()
@@ -326,11 +345,11 @@ def test_rtl_dual_fpga_live(sim_bin: Path, target_frames: int = 560) -> None:
         lost_saved = False
         t0 = time.monotonic()
 
-        with serial.Serial(port, baudrate=57600, bytesize=8, parity="N", stopbits=1, timeout=0.05) as ser:
-            end_time = time.monotonic() + 110.0
+        with serial.Serial(port, baudrate=baud, bytesize=8, parity="N", stopbits=1, timeout=0.02) as ser:
+            end_time = time.monotonic() + 60.0
             while time.monotonic() < end_time and parser.state_packets < target_frames:
                 try:
-                    chunk = ser.read(512)
+                    chunk = ser.read(2048)
                 except serial.SerialException:
                     if proc.poll() is not None:
                         break
@@ -383,7 +402,7 @@ def test_rtl_dual_fpga_live(sim_bin: Path, target_frames: int = 560) -> None:
                         ser.write(encode_control(CMD_INJECT_NOISE, 3))
                         ser.flush()
                         noise_sent = True
-                    if not cable_cut_sent and parser.state_packets >= 400:
+                    if not cable_cut_sent and parser.state_packets >= 350:
                         ser.write(encode_control(CMD_SET_CABLE, 0))
                         ser.flush()
                         cable_cut_sent = True
@@ -413,7 +432,7 @@ def test_rtl_dual_fpga_live(sim_bin: Path, target_frames: int = 560) -> None:
 
         print(
             f"PASS [test_rtl_dual_fpga_live]: {parser.state_packets} cuadros STATE ({parser.valid_packets} pkts v2) "
-            f"en {elapsed:.2f}s ({eff_fps:.1f} FPS) | tiles={len(ppu.tile_loaded)}/42 | "
+            f"en {elapsed:.2f}s ({eff_fps:.1f} FPS) @ {baud} 8N1 | tiles={len(ppu.tile_loaded)}/42 | "
             f"fuentes={sorted(sources_seen)} | roles={sorted(roles_seen)} | "
             f"ball_pos={len(ball_positions)} | rebotes(X/Y)={x_reversals}/{y_reversals} | "
             f"p1_y={len(p1_ys)} p2_y={len(p2_ys)} | max_score_sum={max_score_sum} | "
@@ -431,14 +450,15 @@ def test_rtl_dual_fpga_live(sim_bin: Path, target_frames: int = 560) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sim-bin", type=Path, default=Path("build/visual/Vpong_sim_dual_top"))
+    parser.add_argument("--baud", type=int, default=921600)
     parser.add_argument("--skip-rtl", action="store_true")
     args = parser.parse_args()
 
     test_protocol_unit()
-    test_pty_loopback_57600()
+    test_pty_loopback(args.baud)
     if not args.skip_rtl:
-        test_rtl_menus_and_modes(args.sim_bin)
-        test_rtl_dual_fpga_live(args.sim_bin)
+        test_rtl_menus_and_modes(args.sim_bin, args.baud)
+        test_rtl_dual_fpga_live(args.sim_bin, baud=args.baud)
     print("=== TODAS LAS PRUEBAS PONG-UART-TLM v2, MENUS ORIGINALES Y DUAL-FPGA SUPERADAS ===")
 
 

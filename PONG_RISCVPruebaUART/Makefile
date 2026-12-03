@@ -39,7 +39,8 @@ VISUAL_DIR  := $(BUILD_DIR)/visual
 
 VISUAL_MODE ?= menu
 VISUAL_SRC  ?= 0
-VISUAL_FPS  ?= 30
+VISUAL_FPS  ?= 60
+TELEM_BAUD  ?= 921600
 
 CPU_RTL     := rtl/cpu/femtorv32_quark_un_irq.v
 BRAM_RTL    := rtl/memory/bram_32k.v
@@ -78,7 +79,7 @@ LDFLAGS_BM  := -nostdlib -nostartfiles -T firmware/common/linker.ld \
 
 help:
 	@echo "Objetivos disponibles:"
-	@echo "  [Visual]  make run-visual    - Lanza simulacion RTL Dual-FPGA + UART virtual 57600 + GUI"
+	@echo "  [Visual]  make run-visual    - Lanza simulacion RTL Dual-FPGA + UART telemetria $(TELEM_BAUD) + GUI"
 	@echo "  [Visual]  make visual-build  - Compila firmware y simulador Verilator en tiempo real"
 	@echo "  [Visual]  make visual-sim    - Ejecuta solo simulador RTL + puerto PTY (depuracion)"
 	@echo "  [Visual]  make visual-gui PORT=/dev/pts/N - Conecta solo la ventana Python al PTY"
@@ -266,8 +267,8 @@ $(eval $(call BUILD_PONG_FW,$(STAGE5_P1),player1,))
 $(eval $(call BUILD_PONG_FW,$(STAGE5_P2),player2,))
 $(eval $(call BUILD_PONG_FW,$(SIM_P1_DIR),player1,-DTIMER_FRAME_CYCLES=110000u -DFORCE_TIMER_FRAME))
 $(eval $(call BUILD_PONG_FW,$(SIM_P2_DIR),player2,-DTIMER_FRAME_CYCLES=110000u -DFORCE_TIMER_FRAME))
-$(eval $(call BUILD_PONG_FW,$(SIM_VIS_P1),player1,-DTIMER_FRAME_CYCLES=160000u -DFORCE_TIMER_FRAME))
-$(eval $(call BUILD_PONG_FW,$(SIM_VIS_P2),player2,-DTIMER_FRAME_CYCLES=160000u -DFORCE_TIMER_FRAME))
+$(eval $(call BUILD_PONG_FW,$(SIM_VIS_P1),player1,-DTIMER_FRAME_CYCLES=96000u -DFORCE_TIMER_FRAME))
+$(eval $(call BUILD_PONG_FW,$(SIM_VIS_P2),player2,-DTIMER_FRAME_CYCLES=96000u -DFORCE_TIMER_FRAME))
 
 fw-player1:    $(STAGE5_P1)/pong_player1.hex
 fw-player2:    $(STAGE5_P2)/pong_player2.hex
@@ -371,26 +372,32 @@ stage8-verify: stage8-synth-p1 stage8-synth-p2
 	@echo "=== ETAPA 8 VERIFICADA (SINTESIS GW2A J1/J2 + PINES + SCRIPTS) ==="
 
 # -----------------------------------------------------------------------------
-# Simulacion en Tiempo Real + UART Virtual PTY (57600 8N1) + Visualizador Python
+# Simulacion en Tiempo Real + UART Virtual PTY + Visualizador Python
+# (GB Link interno permanece fijo a 57600 8N1; telemetria virtual a TELEM_BAUD)
 # -----------------------------------------------------------------------------
-$(VISUAL_DIR)/Vpong_sim_dual_top: $(SOC_BASE_RTL) rtl/video/perip_ppu.v $(TELEM_RTL) simulation/telemetry/sim_main.cpp
+$(VISUAL_DIR)/Vpong_sim_dual_top: $(SOC_BASE_RTL) rtl/video/perip_ppu.v $(TELEM_RTL) simulation/telemetry/sim_main.cpp Makefile
 	@mkdir -p $(VISUAL_DIR)
-	$(VERILATOR) --cc --exe --build -j 0 -O3 \
+	$(VERILATOR) --cc --exe -O3 --x-assign fast --x-initial fast --noassert \
+		-GTELEM_BAUD=$(TELEM_BAUD) \
 		-Wno-WIDTH -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-TIMESCALEMOD \
 		-Wno-UNSIGNED -Wno-PINMISSING -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC \
+		-CFLAGS "-O3 -march=native -fno-stack-protector -DDEFAULT_TELEM_BAUD=$(TELEM_BAUD)" \
 		-Mdir $(VISUAL_DIR) --top-module pong_sim_dual_top \
 		$(SOC_BASE_RTL) rtl/video/perip_ppu.v $(TELEM_RTL) simulation/telemetry/sim_main.cpp
+	$(MAKE) -s -C $(VISUAL_DIR) -f Vpong_sim_dual_top.mk -j $$(nproc) \
+		OPT_FAST="-O3 -march=native -fno-stack-protector" OPT_SLOW="-O2" OPT_GLOBAL="-O3"
 
 visual-build: fw-sim-vis-p1 fw-sim-vis-p2 $(VISUAL_DIR)/Vpong_sim_dual_top
 	@chmod +x visual/uart_bridge.py visual/pong_viewer.py visual/test_uart_protocol.py
-	@echo "=== SIMULADOR TIEMPO REAL COMPILADO: $(VISUAL_DIR)/Vpong_sim_dual_top ==="
+	@echo "=== SIMULADOR TIEMPO REAL COMPILADO: $(VISUAL_DIR)/Vpong_sim_dual_top (TELEM_BAUD=$(TELEM_BAUD)) ==="
 
 run-visual: visual-build
 	$(PYTHON) visual/uart_bridge.py \
 		--sim-bin $(VISUAL_DIR)/Vpong_sim_dual_top \
 		--mode $(VISUAL_MODE) \
 		--source $(VISUAL_SRC) \
-		--fps $(VISUAL_FPS)
+		--fps $(VISUAL_FPS) \
+		--baud $(TELEM_BAUD)
 
 visual-sim: visual-build
 	$(PYTHON) visual/uart_bridge.py \
@@ -398,11 +405,12 @@ visual-sim: visual-build
 		--mode $(VISUAL_MODE) \
 		--source $(VISUAL_SRC) \
 		--fps $(VISUAL_FPS) \
+		--baud $(TELEM_BAUD) \
 		--no-gui
 
 visual-gui:
 	@test -n "$(PORT)" || { echo "Uso: make visual-gui PORT=/dev/pts/N"; exit 1; }
-	$(PYTHON) visual/pong_viewer.py --port $(PORT) --baud 57600
+	$(PYTHON) visual/pong_viewer.py --port $(PORT) --baud $(TELEM_BAUD)
 
 visual-test: visual-build
 	@mkdir -p simulation/results
