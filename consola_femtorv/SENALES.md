@@ -4,8 +4,7 @@ Este documento fija la **interfaz del juego**: qué entra, qué sale, por dónde
 formato. Sirve como contrato entre el equipo de juego, arquitectura (SoC y pantalla) y cartucho.
 
 Las direcciones salen del SoC generado por `soc/consola_target.py`, con las opciones por defecto
-(`build/consola/software/include/generated/csr.h` y `mem.h`). **Pueden cambiar** si se agrega o quita
-un periférico. Por eso, en C siempre se usan los nombres (`game_buttons_in_read()`), no los números.
+(`build/consola/software/include/generated/csr.h` y `mem.h`).
 
 ## 1. Caja negra
 
@@ -70,8 +69,6 @@ cartucho `0x2000_0000` (64 KB).
 
 ## 4. Nivel del juego (`hal.h`)
 
-`game.c` solo habla con estas funciones. Cambiar de hardware es cambiar el HAL, no el juego.
-
 | Función | Entra/sale | Contrato |
 |---|---|---|
 | `hal_buttons()` | entra | máscara con 1 = presionado: `BTN_UP 0x01, DOWN 0x02, LEFT 0x04, RIGHT 0x08, A 0x10, B 0x20, START 0x40, SELECT 0x80` |
@@ -93,8 +90,6 @@ leer botones (E1) ─► leer paquetes del enlace (E2) ─► actualizar física
    ─► mover 3 sprites (S1) y, si cambió el texto, el HUD (S2)
    ─► gfx_commit(true) (S3): el hardware aplica todo junto en el VSync y el juego espera (E4)
 ```
-
-Cada cuadro escribe a lo sumo 3 comandos SET_SPRITE y unos pocos WRITE_HUD (solo las columnas que cambian).
 
 ## 6. Protocolo 1 VS 1 por el cable (E2 / S4)
 
