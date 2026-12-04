@@ -1,0 +1,28 @@
+# Makefile.gbdk - Mario + Pong como ROM de Game Boy (juegos.gb) con GBDK-2020
+#
+# Esta ROM es la que corre en una Game Boy / FPGA de Game Boy Color y la que se
+# graba en el cartucho. Tambien se puede abrir en cualquier emulador de Game Boy.
+#
+# GBDK_HOME = carpeta donde esta GBDK (la que contiene "bin"), con barra final.
+GBDK_HOME ?= C:/gbdk-win64/gbdk/
+
+LCC   = $(GBDK_HOME)bin/lcc
+SRC   = main.c mario.c game.c sound.c tiles.c hal_gbdk.c
+DATA  = Tile1.c Tile2.c Mapa.c niveles/NivelesData.c
+HDRS  = $(wildcard *.h niveles/*.h)
+
+# -Wm-yn...  : titulo de la ROM (maximo 11 letras, sin espacios)
+# -Wa-l -Wl-m -Wl-j : listados, mapa de memoria y simbolos (para depurar)
+FLAGS = -Wm-ynFPGBCGAMES -Wa-l -Wl-m -Wl-j
+
+juegos.gb: $(SRC) $(DATA) $(HDRS)
+	$(LCC) $(FLAGS) -o juegos.gb $(SRC)
+
+# Version de demostracion: el juego se juega solo
+demo: $(SRC) $(DATA) $(HDRS)
+	$(LCC) $(FLAGS) -DDEMO_AUTOPLAY -o juegos_demo.gb $(SRC)
+
+clean:
+	rm -f juegos.gb juegos_demo.gb *.o *.lst *.map *.sym *.asm *.ihx *.noi
+
+.PHONY: demo clean

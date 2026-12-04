@@ -1,0 +1,20 @@
+# Resultados de compilar
+*.exe
+*.o
+*.lst
+*.map
+*.sym
+*.asm
+*.ihx
+*.noi
+
+# raylib (se descarga aparte, ver README)
+include/
+lib/
+
+# Pruebas
+pruebas/capturas/
+pruebas/test_demo
+pruebas/test_mario
+
+# Si quieres compartir las ROM ya compiladas, deja las *.gb sin ignorar

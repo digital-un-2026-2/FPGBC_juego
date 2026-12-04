@@ -1,0 +1,16 @@
+Repositorio: digital_UN
+URL: https://github.com/cicamargoba/digital_UN.git
+Rama: main
+Commit: 3527650c134685811e575c253272d3748d832e36
+
+Repositorio: FPGBC_digital_UN
+URL: https://github.com/digital-un-2026-2/FPGBC_digital_UN.git
+Rama: feat/video-scene-guia-juego
+Commit: 49f29deb6dd4785cd18ad05a9b73250635653f3f
+
+Repositorio: FPGBC_cartucho
+URL: https://github.com/digital-un-2026-2/FPGBC_cartucho.git
+Rama: main
+Commit: a2ad44e9fcd1bcc674f4aebbf3c0d4b30e50ffc0
+
+ 73011eed57babab541e7c941c2f1998e7f7e9abf soc/FPGBC_pantalla (v0.2.0-27-g73011ee)
