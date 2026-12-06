@@ -1,0 +1,93 @@
+// ============================================================================
+// fpgbc_gw2ar18.cst - Restricciones fisicas completas para Funnyplaying FPGBC
+// FPGA: Gowin GW2AR-LV18EQ144PC8/I7 (GW2AR-18C / eLQFP144P)
+// Top Verilog: pong_fpgbc_top (21 puertos / 28 bits de I/O mapeados 1:1)
+// Fuentes verificadas:
+//   - FPGBC_digital_UN: soc/FPGBC_unal_platform.py, gowin_ar_lv18e144pc.csv
+//   - FPGBC_pantalla-main: gateware/platforms/fpgbc.py, docs/hardware.md
+// ============================================================================
+
+// --- Reloj principal (40 MHz) y Reset fisico (boton volumen, Banco 1 = LVCMOS25) ---
+IO_LOC  "clk40" 11;
+IO_PORT "clk40" IO_TYPE=LVCMOS33;
+
+IO_LOC  "global_rst_n" 120;
+IO_PORT "global_rst_n" IO_TYPE=LVCMOS25 PULL_MODE=UP;
+
+// --- Comunicacion UART 57600 8N1 por puerto GB Link ---
+// Pin 27 (TXD -> contacto 3 SI), Pin 28 (RXD <- contacto 2 SO),
+// Pin 29 (link_oe = 0 fijo -> TT5 deshabilitado, sin contencion en SC/Pin 30).
+// ADVERTENCIA HARDWARE: NO conectar Pin 1 (VCC) entre dos consolas FPGBC.
+IO_LOC  "uart_tx" 27;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33;
+
+IO_LOC  "uart_rx" 28;
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33;
+
+IO_LOC  "link_oe" 29;
+IO_PORT "link_oe" IO_TYPE=LVCMOS33;
+
+// --- Botones de juego FPGBC (activos en bajo, pull-up interno) ---
+// Orden alineado 1:1 con mascaras BTN_* de firmware/common/hal.h:
+//   [0]=UP(101), [1]=DOWN(100), [2]=LEFT(102), [3]=RIGHT(99),
+//   [4]=A(51),   [5]=B(50),     [6]=START(97), [7]=SELECT(98)
+IO_LOC  "btn_n[0]" 101;
+IO_PORT "btn_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[1]" 100;
+IO_PORT "btn_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[2]" 102;
+IO_PORT "btn_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[3]" 99;
+IO_PORT "btn_n[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[4]" 51;
+IO_PORT "btn_n[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[5]" 50;
+IO_PORT "btn_n[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[6]" 97;
+IO_PORT "btn_n[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+IO_LOC  "btn_n[7]" 98;
+IO_PORT "btn_n[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+// --- Control LCD de prearranque (Pin 26) y Backlight (Banco 5) ---
+IO_LOC  "panel_ctrl_out" 26;
+IO_PORT "panel_ctrl_out" IO_TYPE=LVCMOS33 DRIVE=8 SLEW_RATE=SLOW PULL_MODE=UP;
+
+IO_LOC  "backlight_en" 46;
+IO_PORT "backlight_en" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+IO_LOC  "backlight_pwm" 47;
+IO_PORT "backlight_pwm" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+// --- MIPI DSI LP (Banco 0, VCCIO0 = 1.2 V, LVCMOS12) ---
+IO_LOC  "LP_D0_P" 122;
+IO_PORT "LP_D0_P" IO_TYPE=LVCMOS12 DRIVE=8 SLEW_RATE=FAST PULL_MODE=NONE;
+IO_LOC  "LP_D0_N" 123;
+IO_PORT "LP_D0_N" IO_TYPE=LVCMOS12 DRIVE=8 SLEW_RATE=FAST PULL_MODE=NONE;
+
+IO_LOC  "LP_D1_P" 124;
+IO_PORT "LP_D1_P" IO_TYPE=LVCMOS12 DRIVE=8 SLEW_RATE=FAST PULL_MODE=NONE;
+IO_LOC  "LP_D1_N" 125;
+IO_PORT "LP_D1_N" IO_TYPE=LVCMOS12 DRIVE=8 SLEW_RATE=FAST PULL_MODE=NONE;
+
+IO_LOC  "LP_CLK_P" 126;
+IO_PORT "LP_CLK_P" IO_TYPE=LVCMOS12 DRIVE=8 SLEW_RATE=FAST PULL_MODE=NONE;
+IO_LOC  "LP_CLK_N" 128;
+IO_PORT "LP_CLK_N" IO_TYPE=LVCMOS12 DRIVE=8 SLEW_RATE=FAST PULL_MODE=NONE;
+
+// --- MIPI DSI HS diferencial (Banco 1, VCCIO1 = 2.5 V, LVDS25) ---
+IO_LOC  "HS_D0_P" 117;
+IO_PORT "HS_D0_P" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "HS_D0_N" 116;
+IO_PORT "HS_D0_N" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+IO_LOC  "HS_D1_P" 115;
+IO_PORT "HS_D1_P" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "HS_D1_N" 114;
+IO_PORT "HS_D1_N" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+IO_LOC  "HS_CLK_P" 113;
+IO_PORT "HS_CLK_P" IO_TYPE=LVDS25 PULL_MODE=NONE;
+IO_LOC  "HS_CLK_N" 112;
+IO_PORT "HS_CLK_N" IO_TYPE=LVDS25 PULL_MODE=NONE;
+
+// --- Audio TC8002D [DIFERIDO: pin fisico en PCB pendiente de identificacion] ---

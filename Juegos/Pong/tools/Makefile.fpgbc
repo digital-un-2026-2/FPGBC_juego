@@ -1,0 +1,52 @@
+# Makefile para compilar el Pong para la consola FPGBC (SoC LiteX + FemtoRV)
+DIGITAL_UN ?= ../../../../FPGBC_digital_UN
+BUILD_DIR  ?= $(DIGITAL_UN)/build/FPGBC_unal_platform
+LINKER     ?= $(DIGITAL_UN)/firmware/test/buttons/linker.ld
+
+include $(BUILD_DIR)/software/include/generated/variables.mak
+include $(SOC_DIRECTORY)/software/common.mak
+
+OBJECTS = crt0.o main.o game.o tiles.o sound.o hal_fpgbc.o
+CFLAGS += -I../include
+
+ifeq ($(UART_DEBUG),1)
+CFLAGS += -DHAL_UART_DEBUG
+endif
+
+COMMA = ,
+REGULAR_LIBS = $(filter-out $(ALWAYS_LINK_LIBS),$(LIBS))
+ALWAYS_LINK_LIBFLAGS = $(if $(ALWAYS_LINK_LIBS),-Wl$(COMMA)--whole-archive $(ALWAYS_LINK_LIBS:lib%=-l%) -Wl$(COMMA)--no-whole-archive)
+
+all: pong.bin
+	$(PYTHON) -m litex.soc.software.memusage pong.elf $(BUILD_DIR)/software/include/generated/regions.ld $(TRIPLE)
+
+%.bin: %.elf
+	$(OBJCOPY) -O binary $< $@
+	chmod -x $@
+
+pong.elf: $(OBJECTS)
+	$(CC) $(LDFLAGS) -T $(LINKER) -N -o $@ \
+		$(OBJECTS) \
+		$(PACKAGES:%=-L$(BUILD_DIR)/software/%) \
+		-Wl,--start-group \
+		$(REGULAR_LIBS:lib%=-l%) \
+		$(ALWAYS_LINK_LIBFLAGS) \
+		-Wl,--end-group \
+		-Wl,--gc-sections \
+		-Wl,-Map,$@.map
+	chmod -x $@
+
+-include $(OBJECTS:.o=.d)
+
+VPATH = ../src:../assets:$(BIOS_DIRECTORY):$(BIOS_DIRECTORY)/cmds:$(CPU_DIRECTORY)
+
+%.o: %.c
+	$(compile)
+
+%.o: %.S
+	$(assemble)
+
+clean:
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.d) pong.elf pong.elf.map pong.bin
+
+.PHONY: all clean

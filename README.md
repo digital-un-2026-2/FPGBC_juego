@@ -6,15 +6,15 @@ autores: David Rico, Daniel Suarez Roa, Sebastian Quejada
 
 Repositorio del proyecto académico **FPGBC**, orientado al desarrollo de videojuegos y su integración con una plataforma basada en FPGA, tomando como referencia la arquitectura de las consolas Game Boy y Game Boy Color.
 
-El proyecto reúne el desarrollo del videojuego, sus recursos gráficos, herramientas de compilación, pruebas y documentación técnica, además del sistema de lectura y programación del cartucho EverSave MBC5.
+El proyecto reúne el desarrollo de videojuegos en C (GBDK-2020 y RISC-V FemtoRV32), sus recursos gráficos, herramientas de compilación, pruebas, evidencias de investigación y el sistema de lectura y programación del cartucho EverSave MBC5.
 
 ---
 
 ## Descripción del proyecto
 
-El objetivo es desarrollar un videojuego compatible con la arquitectura Game Boy, utilizando lenguaje C y herramientas de desarrollo como GBDK-2020.
+El objetivo es desarrollar videojuegos compatibles con la arquitectura Game Boy y con el SoC basado en **FemtoRV32** del proyecto FPGBC, utilizando lenguaje C, herramientas como GBDK-2020 y entornos de simulación/síntesis FPGA.
 
-El trabajo contempla tanto el desarrollo del software del juego como su integración con el hardware del proyecto FPGBC. Para ello, se trabaja con herramientas de compilación, emulación, diseño de recursos gráficos y programación de memorias externas.
+El trabajo contempla tanto el desarrollo del software de los juegos como su integración con el hardware del proyecto FPGBC. Para ello, se trabaja con herramientas de compilación, emulación, diseño de recursos gráficos, simulación RTL y programación de memorias externas.
 
 Adicionalmente, se incorpora un sistema de comunicación entre el computador y la FPGA de la consola, destinado a leer, programar y verificar juegos en el cartucho EverSave MBC5.
 
@@ -22,12 +22,10 @@ Adicionalmente, se incorpora un sistema de comunicación entre el computador y l
 
 | Componente | Descripción |
 |---|---|
-| Desarrollo del videojuego | Programación de niveles, mecánicas, interacciones y lógica del juego. |
-| Recursos gráficos | Diseño y administración de sprites, mapas, tiles y elementos visuales. |
-| Compilación | Generación de archivos ROM mediante GBDK-2020. |
-| Pruebas | Verificación del comportamiento del videojuego mediante herramientas de desarrollo y emulación. |
-| Quemador del cartucho | Sistema de comunicación PC–FPGA para lectura, programación y verificación de la memoria Flash. |
-| Documentación técnica | Registro de la arquitectura, decisiones de diseño, pruebas y características del hardware. |
+| Videojuegos GB/GBC (`Juegos/`) | Pong, Arkanoid, Space Invaders, Launcher conjunto y Mario plataformas, cada uno con código, recursos y scripts de compilación. |
+| Consola RISC-V FemtoRV32 (`RISCV-FEMTO/`) | Diseño RTL, firmware RISC-V, scripts de enlace, simulación y utilidades UART para ejecutar Pong en FPGA FPGBC. |
+| Quemador del cartucho (`Quemador/`) | Sistema de comunicación PC–FPGA para lectura, programación y verificación de la memoria Flash del cartucho EverSave MBC5. |
+| Investigación y pruebas (`Investigacion/`) | Documentación de arquitectura, auditorías, bitácoras de desarrollo, pruebas automatizadas, resultados visuales e informes. |
 
 ## Arquitectura general
 
@@ -39,66 +37,60 @@ El flujo de desarrollo e integración contempla las siguientes etapas:
                   v
         Código fuente en C
                   |
-                  v
-           GBDK-2020
-                  |
-                  v
-             Archivo ROM
-                (.gb)
-                  |
           +-------+-------+
           |               |
           v               v
-     EMULACIÓN       SISTEMA DE
-      Y PRUEBAS       QUEMADO
-                          |
-                          v
-                     Comunicación
-                         UART
-                          |
-                          v
-                    FPGA FPGBC
-                          |
-                          v
-                   Cartucho MBC5
-                          |
-                          v
-                   Memoria Flash
+      GBDK-2020       RISC-V (RV32I)
+          |               |
+          v               v
+     Archivo ROM     Firmware / SoC
+        (.gb)         FemtoRV32
+          |               |
+   +------+------+        +------> Simulación RTL / UART
+   |             |
+   v             v
+EMULACIÓN    SISTEMA DE
+Y PRUEBAS     QUEMADO
+                 |
+                 v
+            Comunicación
+                UART
+                 |
+                 v
+           FPGA FPGBC
+                 |
+                 v
+          Cartucho MBC5
+                 |
+                 v
+          Memoria Flash
 ```
 
-El diagrama representa el flujo previsto de desarrollo e integración. La grabación y ejecución en el hardware físico están sujetas a las pruebas de validación correspondientes.
+El diagrama representa el flujo general de desarrollo e integración. La grabación y ejecución en hardware físico completo dependen de la validación en laboratorio sobre la placa FPGA.
 
 ## Estructura del repositorio
 
-El repositorio está organizado en directorios que separan el desarrollo del juego, las herramientas y la documentación.
+El repositorio está organizado en cuatro directorios principales que separan claramente los juegos, la arquitectura RISC-V/FPGA, el quemador y toda la documentación e investigación:
 
 | Directorio / archivo | Contenido |
 |---|---|
-| `Quemador/` | Diseño Verilog y herramientas Python para la lectura y programación del cartucho. |
-| `codigo/` | Código fuente y componentes del desarrollo del videojuego. |
-| `herramientas/` | Herramientas y recursos de apoyo al desarrollo. |
-| `pruebas/` | Archivos y material destinado a pruebas del proyecto. |
-| `recursos/` | Recursos complementarios del videojuego. |
-| `INFORME_REVISION_TECNICA.md` | Documentación de revisión técnica. |
-| `INVESTIGACION_Y_ESTADO_DEL_JUEGO` | Investigación y seguimiento del desarrollo. |
-| `Mapa.c`, `Mapa.gbr`, `Mapa.h` | Archivos relacionados con los mapas del videojuego. |
-| `Nivel1.c`, `Nivel1.gbm`, `Nivel1.h` | Archivos relacionados con el primer nivel. |
-| `Nivel2.c`, `Nivel2.gbm`, `Nivel2.h` | Archivos relacionados con el segundo nivel. |
-| `compile.bat` | Script de compilación para el entorno configurado. |
-| `ejemplo.c`, `ejemplo.gbm`, `ejemplo.map`, `ejemplo.rom` | Archivos de ejemplo y recursos asociados. |
-
-*La estructura puede evolucionar conforme se incorporen nuevos niveles, funcionalidades y herramientas.*
+| `Juegos/` | Videojuegos listos para compilar y ejecutar (`Pong/`, `Arkanoid/`, `Space_Invaders/`, `Juntos/LAUNCHER_ACTUALIZADO/` y `Otros_Juegos/Mario_Plataformas/`). |
+| `RISCV-FEMTO/` | SoC FemtoRV32 en Verilog, firmware RISC-V, linker scripts, constraints, simulación RTL y visualizador UART. |
+| `Quemador/` | Diseño Verilog y herramientas Python para la lectura y programación del cartucho EverSave MBC5. |
+| `Investigacion/` | Arquitectura, investigaciones, bitácoras, pruebas, resultados visuales, informes técnicos y estados históricos del proyecto. |
+| `README.md` | Documentación general de navegación del repositorio. |
 
 ## Tecnologías y herramientas
 
 | Tecnología | Aplicación |
 |---|---|
-| C | Desarrollo de la lógica del videojuego. |
-| GBDK-2020 | Compilación de programas para Game Boy. |
-| Verilog | Diseño digital del puente de comunicación con el cartucho. |
-| Python | Comunicación serial y gestión de la programación de la memoria. |
-| FPGA Gowin | Implementación de la lógica digital del sistema. |
-| Icarus Verilog | Simulación de módulos digitales. |
+| C | Desarrollo de la lógica de los videojuegos y HAL portátil. |
+| GBDK-2020 | Compilación de programas y ROMs `.gb` para Game Boy / GBC. |
+| RISC-V (`rv32i`) | Compilación de firmware para el procesador FemtoRV32 en FPGA. |
+| Verilog | Diseño digital del SoC FemtoRV32, puente de cartucho y controlador de video. |
+| Python | Comunicación serial UART, generadores de niveles, simulador visual y pruebas PyBoy. |
+| FPGA Gowin | Implementación de la lógica digital en GW2AR-18 / GW1NZ-LV1. |
+| Icarus Verilog / Verilator | Simulación RTL de módulos digitales y SoC dual-FPGA. |
 | GTKWave | Visualización y análisis de señales de simulación. |
 | Git y GitHub | Control de versiones y colaboración. |
 
@@ -117,33 +109,33 @@ La compatibilidad de cada videojuego depende de su tipo de controlador, tamaño 
 
 ## Documentación
 
-La documentación técnica se encuentra distribuida en los archivos del repositorio.
+La documentación técnica está centralizada en [`Investigacion/`](Investigacion/README.md) y en el directorio [`Quemador/`](Quemador/README.md):
 
-- **Quemador:** descripción de la arquitectura, instalación, comunicación y procedimiento de programación del cartucho.
-- **Compatibilidad de juegos:** análisis de las capacidades de memoria, requisitos de ROM, limitaciones y selección de juegos candidatos para pruebas.
-- **Revisión técnica:** documentación de los aspectos de diseño y evaluación del proyecto.
-- **Investigación y estado del juego:** seguimiento del desarrollo y de las características implementadas.
+- **Quemador:** [Documentación del quemador](Quemador/README.md) y [compatibilidad de juegos con MBC5](Quemador/compatibilidad_juegos.md).
+- **Arquitectura e investigación:** [Investigación y estado inicial](Investigacion/02_Investigacion/INVESTIGACION_Y_ESTADO_DEL_JUEGO.md) y documentos de arquitectura del SoC FemtoRV32 en [`Investigacion/01_Arquitectura/`](Investigacion/01_Arquitectura/).
+- **Pruebas y resultados:** Suites automatizadas y pruebas de color/sonido en [`Investigacion/04_Pruebas/`](Investigacion/04_Pruebas/) y capturas en [`Investigacion/05_Resultados/`](Investigacion/05_Resultados/).
+- **Revisión técnica e informes:** [Informe de revisión técnica](Investigacion/06_Informes/INFORME_REVISION_TECNICA.md) e [informe de integración RISC-V](Investigacion/06_Informes/06_integracion_y_verificacion_pong_riscv.md).
 
 ## Estado del proyecto
 
 El desarrollo comprende diferentes etapas de trabajo:
 
-- [x] Organización del código y recursos del videojuego.
-- [x] Desarrollo de herramientas y documentación del proyecto.
-- [x] Diseño inicial del sistema de quemado mediante FPGA y Python.
-- [x] Documentación preliminar de compatibilidad del cartucho.
-- [ ] Validación física de las conexiones de la FPGA.
-- [ ] Pruebas de simulación y compilación del quemador.
-- [ ] Verificación de comunicación entre PC y FPGA.
-- [ ] Lectura y respaldo de la memoria del cartucho.
-- [ ] Grabación y verificación de una ROM de prueba.
-- [ ] Validación de ejecución del videojuego en la consola.
+- [x] Organización consolidada del código, juegos, hardware RISC-V, pruebas e investigación.
+- [x] Desarrollo de los videojuegos en GBDK-2020 (Pong con IA/1 vs 1 y sonido, Arkanoid, Space Invaders, Mario plataformas y Launcher conjunto).
+- [x] Implementación de Pong sobre FemtoRV32 y verificación por simulación RTL con telemetría UART.
+- [x] Diseño inicial del sistema de quemado mediante FPGA y Python y análisis de compatibilidad EverSave MBC5.
+- [x] Pruebas automatizadas en emulador (PyBoy) y simulación RTL/PC documentadas.
+- [ ] Validación física de todas las conexiones en la placa FPGA en laboratorio.
+- [ ] Compilación, síntesis y pruebas físicas integrales del quemador y cartucho real.
+- [ ] Verificación física de comunicación UART entre PC/consolas sobre FPGA real.
+- [ ] Lectura, respaldo y grabación de ROM verificada sobre Flash S29GL064N física.
+- [ ] Validación presencial completa de ejecución de los juegos en la consola FPGBC física.
 
-*Las casillas representan el estado documental y de planificación; las pruebas físicas solo se marcarán como completadas cuando se hayan ejecutado y registrado sus resultados.*
+*Las casillas representan el estado documental y de verificación actual; las pruebas físicas sobre hardware real permanecen pendientes hasta su ejecución y registro en laboratorio.*
 
 ## Objetivo final
 
-Consolidar un videojuego funcional y un procedimiento reproducible para su compilación, transferencia y ejecución en la plataforma FPGBC, integrando los componentes de software, hardware y documentación desarrollados durante el proyecto.
+Consolidar videojuegos funcionales y procedimientos reproducibles para su compilación, simulación, transferencia y ejecución en la plataforma FPGBC, integrando software, hardware FPGA y documentación desarrollados durante el proyecto.
 
 ---
 
