@@ -1,118 +1,143 @@
-# Videojuego de Plataformas para Game Boy (Proyecto FPGBC)
+# FPGBC_juego
 
-Videojuego de plataformas en 2D desarrollado en **C** con la suite de desarrollo **GBDK-2020**, diseñado para su ejecución en hardware de Game Boy / Game Boy Color y consolas de hardware abierto implementadas sobre **FPGA** (proyecto universitario FPGBC).
+autores: David Rico, Daniel Suarez Roa, Sebastian Quejada
 
----
+### Desarrollo de videojuegos para Game Boy / Game Boy Color mediante FPGA
 
-## 1. Características Técnicas Implementadas y Verificadas
+Repositorio del proyecto académico **FPGBC**, orientado al desarrollo de videojuegos y su integración con una plataforma basada en FPGA, tomando como referencia la arquitectura de las consolas Game Boy y Game Boy Color.
 
-- **Selector de Nivel Interactivo:** Menú principal con interfaz completa en español (`ELIGE TU NIVEL`), selector visual con gema y soporte para 3 niveles distintos.
-- **Arquitectura de 3 Niveles Extensibles (96×16 tiles / 768×128 px):**
-  - *Nivel 1 (Pradera e Islas):* Plataformas escalonadas, saltos de aprendizaje, abismos y patrullas enemigas.
-  - *Nivel 2 (Fortaleza y Torres):* Estructuras escalonadas con desniveles suaves de máximo 1 tile (8 px) franqueables mediante salto.
-  - *Nivel 3 (Desafío de Abismos y Precisión):* Plataformas intermedias sobre el vacío que requieren saltos precisos.
-- **Motor Físico:** Gravedad progresiva con aritmética de punto fijo subpíxel (`GRAVITY_SUBPX = 36`), impulso de salto parabólico (`JUMP_IMPULSE = -730`), detección y resolución de colisiones AABB contra el mapa de fondo.
-- **Inteligencia y Físicas Enemigas:**
-  - Los enemigos experimentan **gravedad real** y aterrizan en plataformas sólidas (no flotan en el vacío).
-  - **Colisión frontal con bloques:** Comprobación de solidez previa al desplazamiento; los enemigos rebotan al encontrar muros o escalones sin traspasarlos.
-  - Patrullaje horizontal delimitado de 2 pasos por lado.
-- **Mecánica de Combate:** Disparo de orbe de energía (botón A) capaz de destruir enemigos en pantalla.
-- **Coleccionables y HUD:** Gemas coleccionables registradas mediante máscara de bits en WRAM (192 bytes, impidiendo que reaparezcan al desplazar la cámara) y contador gráfico superior `[Gema] x [00]`.
-- **Motor de Audio Chiptune Nativo:**
-  - Canal 1 (Pulso con barrido): Efecto de salto y tono descendente de muerte.
-  - Canal 2 (Pulso agudo): Campanilla de recogida de monedas.
-  - Canal 4 (Ruido blanco): Explosión de impacto y derrota de enemigos.
-  - Fanfarria triunfal de victoria al cruzar la meta.
-- **Control de Estados y Flujo:** Pantallas de `FIN DEL JUEGO` y `VICTORIA`, reinicio de nivel con `START` y retorno al menú principal con botón `B`.
+El proyecto reúne el desarrollo de videojuegos en C (GBDK-2020 y RISC-V FemtoRV32), sus recursos gráficos, herramientas de compilación, pruebas, evidencias de investigación y el sistema de lectura y programación del cartucho EverSave MBC5.
 
 ---
 
-## 2. Estructura del Proyecto
+## Descripción del proyecto
+
+El objetivo es desarrollar videojuegos compatibles con la arquitectura Game Boy y con el SoC basado en **FemtoRV32** del proyecto FPGBC, utilizando lenguaje C, herramientas como GBDK-2020 y entornos de simulación/síntesis FPGA.
+
+El trabajo contempla tanto el desarrollo del software de los juegos como su integración con el hardware del proyecto FPGBC. Para ello, se trabaja con herramientas de compilación, emulación, diseño de recursos gráficos, simulación RTL y programación de memorias externas.
+
+Adicionalmente, se incorpora un sistema de comunicación entre el computador y la FPGA de la consola, destinado a leer, programar y verificar juegos en el cartucho EverSave MBC5.
+
+## Componentes del proyecto
+
+| Componente | Descripción |
+|---|---|
+| Videojuegos GB/GBC (`Juegos/`) | Pong, Arkanoid, Space Invaders, Launcher conjunto y Mario plataformas, cada uno con código, recursos y scripts de compilación. |
+| Consola RISC-V FemtoRV32 (`RISCV-FEMTO/`) | Diseño RTL, firmware RISC-V, scripts de enlace, simulación y utilidades UART para ejecutar Pong en FPGA FPGBC. |
+| Quemador del cartucho (`Quemador/`) | Sistema de comunicación PC–FPGA para lectura, programación y verificación de la memoria Flash del cartucho EverSave MBC5. |
+| Investigación y pruebas (`Investigacion/`) | Documentación de arquitectura, auditorías, bitácoras de desarrollo, pruebas automatizadas, resultados visuales e informes. |
+
+## Arquitectura general
+
+El flujo de desarrollo e integración contempla las siguientes etapas:
 
 ```text
-FPGBC_juego/
-├── README.md                           # Documentación general del proyecto
-├── compile.bat                         # Acceso directo para compilar el juego
-├── codigo/                             # Código fuente C y cabeceras aprobadas
-│   ├── juego_completo.c                # Núcleo y bucle principal del videojuego
-│   ├── Mapa.c / Mapa.h                 # Definición de tilesets del escenario y tipografía
-│   ├── Tile1.c / Tile1.h               # Sprites del personaje principal
-│   ├── Tile2.c / Tile2.h               # Sprites de enemigos, proyectiles y marcadores
-│   └── niveles/
-│       ├── NivelesData.c               # Arreglos de datos de los 3 niveles (96x16 tiles)
-│       └── NivelesData.h               # Cabeceras y constantes de niveles
-├── recursos/                           # Recursos gráficos originales y vistas previas
-│   ├── Mapa.gbr, Tile1.gbr, Tile2.gbr  # Proyectos originales de Game Boy Tile Designer
-│   └── preview/                        # Vistas panorámicas completas (PNG)
-│       ├── nivel_1.png
-│       ├── nivel_2.png
-│       └── nivel_3.png
-├── herramientas/                       # Scripts de soporte y generación
-│   ├── compile.bat                     # Script de compilación parametrizado con GBDK
-│   └── make_todos_niveles.py           # Generador matricial de los 3 niveles
-└── pruebas/                            # Batería de pruebas automatizadas y evidencias
-    ├── test_completo.py                # Suite de 13 pruebas automatizadas con PyBoy
-    └── capturas/                       # 13 capturas de pantalla de los estados verificados
+       DESARROLLO DEL VIDEOJUEGO
+                  |
+                  v
+        Código fuente en C
+                  |
+          +-------+-------+
+          |               |
+          v               v
+      GBDK-2020       RISC-V (RV32I)
+          |               |
+          v               v
+     Archivo ROM     Firmware / SoC
+        (.gb)         FemtoRV32
+          |               |
+   +------+------+        +------> Simulación RTL / UART
+   |             |
+   v             v
+EMULACIÓN    SISTEMA DE
+Y PRUEBAS     QUEMADO
+                 |
+                 v
+            Comunicación
+                UART
+                 |
+                 v
+           FPGA FPGBC
+                 |
+                 v
+          Cartucho MBC5
+                 |
+                 v
+          Memoria Flash
 ```
 
+El diagrama representa el flujo general de desarrollo e integración. La grabación y ejecución en hardware físico completo dependen de la validación en laboratorio sobre la placa FPGA.
+
+## Estructura del repositorio
+
+El repositorio está organizado en cuatro directorios principales que separan claramente los juegos, la arquitectura RISC-V/FPGA, el quemador y toda la documentación e investigación:
+
+| Directorio / archivo | Contenido |
+|---|---|
+| `Juegos/` | Videojuegos listos para compilar y ejecutar (`Pong/`, `Arkanoid/`, `Space_Invaders/`, `Juntos/LAUNCHER_ACTUALIZADO/` y `Otros_Juegos/Mario_Plataformas/`). |
+| `RISCV-FEMTO/` | SoC FemtoRV32 en Verilog, firmware RISC-V, linker scripts, constraints, simulación RTL y visualizador UART. |
+| `Quemador/` | Diseño Verilog y herramientas Python para la lectura y programación del cartucho EverSave MBC5. |
+| `Investigacion/` | Arquitectura, investigaciones, bitácoras, pruebas, resultados visuales, informes técnicos y estados históricos del proyecto. |
+| `README.md` | Documentación general de navegación del repositorio. |
+
+## Tecnologías y herramientas
+
+| Tecnología | Aplicación |
+|---|---|
+| C | Desarrollo de la lógica de los videojuegos y HAL portátil. |
+| GBDK-2020 | Compilación de programas y ROMs `.gb` para Game Boy / GBC. |
+| RISC-V (`rv32i`) | Compilación de firmware para el procesador FemtoRV32 en FPGA. |
+| Verilog | Diseño digital del SoC FemtoRV32, puente de cartucho y controlador de video. |
+| Python | Comunicación serial UART, generadores de niveles, simulador visual y pruebas PyBoy. |
+| FPGA Gowin | Implementación de la lógica digital en GW2AR-18 / GW1NZ-LV1. |
+| Icarus Verilog / Verilator | Simulación RTL de módulos digitales y SoC dual-FPGA. |
+| GTKWave | Visualización y análisis de señales de simulación. |
+| Git y GitHub | Control de versiones y colaboración. |
+
+## Hardware de referencia
+
+El sistema de cartucho utilizado como referencia corresponde al EverSave MBC5, cuyas características principales son:
+
+| Componente | Referencia | Capacidad |
+|---|---|---:|
+| Controlador de bancos | MBC5 en FPGA | Hasta 512 bancos ROM |
+| Memoria Flash | S29GL064N | 8 MiB |
+| Memoria FRAM | FM28V100 | 128 KiB |
+| FPGA de la consola | Gowin GW2AR-18 | Según configuración de la plataforma |
+
+La compatibilidad de cada videojuego depende de su tipo de controlador, tamaño de ROM, requisitos de memoria y funcionalidades utilizadas.
+
+## Documentación
+
+La documentación técnica está centralizada en [`Investigacion/`](Investigacion/README.md) y en el directorio [`Quemador/`](Quemador/README.md):
+
+- **Quemador:** [Documentación del quemador](Quemador/README.md) y [compatibilidad de juegos con MBC5](Quemador/compatibilidad_juegos.md).
+- **Arquitectura e investigación:** [Investigación y estado inicial](Investigacion/02_Investigacion/INVESTIGACION_Y_ESTADO_DEL_JUEGO.md) y documentos de arquitectura del SoC FemtoRV32 en [`Investigacion/01_Arquitectura/`](Investigacion/01_Arquitectura/).
+- **Pruebas y resultados:** Suites automatizadas y pruebas de color/sonido en [`Investigacion/04_Pruebas/`](Investigacion/04_Pruebas/) y capturas en [`Investigacion/05_Resultados/`](Investigacion/05_Resultados/).
+- **Revisión técnica e informes:** [Informe de revisión técnica](Investigacion/06_Informes/INFORME_REVISION_TECNICA.md) e [informe de integración RISC-V](Investigacion/06_Informes/06_integracion_y_verificacion_pong_riscv.md).
+
+## Estado del proyecto
+
+El desarrollo comprende diferentes etapas de trabajo:
+
+- [x] Organización consolidada del código, juegos, hardware RISC-V, pruebas e investigación.
+- [x] Desarrollo de los videojuegos en GBDK-2020 (Pong con IA/1 vs 1 y sonido, Arkanoid, Space Invaders, Mario plataformas y Launcher conjunto).
+- [x] Implementación de Pong sobre FemtoRV32 y verificación por simulación RTL con telemetría UART.
+- [x] Diseño inicial del sistema de quemado mediante FPGA y Python y análisis de compatibilidad EverSave MBC5.
+- [x] Pruebas automatizadas en emulador (PyBoy) y simulación RTL/PC documentadas.
+- [ ] Validación física de todas las conexiones en la placa FPGA en laboratorio.
+- [ ] Compilación, síntesis y pruebas físicas integrales del quemador y cartucho real.
+- [ ] Verificación física de comunicación UART entre PC/consolas sobre FPGA real.
+- [ ] Lectura, respaldo y grabación de ROM verificada sobre Flash S29GL064N física.
+- [ ] Validación presencial completa de ejecución de los juegos en la consola FPGBC física.
+
+*Las casillas representan el estado documental y de verificación actual; las pruebas físicas sobre hardware real permanecen pendientes hasta su ejecución y registro en laboratorio.*
+
+## Objetivo final
+
+Consolidar videojuegos funcionales y procedimientos reproducibles para su compilación, simulación, transferencia y ejecución en la plataforma FPGBC, integrando software, hardware FPGA y documentación desarrollados durante el proyecto.
+
 ---
 
-## 3. Requisitos del Entorno
-
-1. **Compilador C:** GBDK-2020 versión 4.5.0 (o superior).
-   - Variable de entorno `GBDK` o `GBDK_HOME` apuntando al directorio base de GBDK (por defecto `C:\Users\ASUS\tools\gbdk-2020-4.5.0\gbdk`).
-2. **Entorno de Pruebas Automatizadas (opcional):** Python 3.10+ con `PyBoy` y `Pillow`.
-3. **Emulador de Referencia:** BGB (v1.5.8 o superior) o emulador compatible con Game Boy DMG.
-
----
-
-## 4. Instrucciones de Compilación
-
-Para compilar la ROM desde la raíz del proyecto, ejecute en una consola de comandos (o PowerShell):
-
-```cmd
-compile.bat
-```
-
-El script invocará automáticamente `lcc.exe` con las directivas de ensamblador y enlazador optimizadas:
-```cmd
-lcc -Wa-l -Wl-m -Wl-j -o build\juego_completo.gb codigo\juego_completo.c
-```
-La ROM resultante se ubicará en `build\juego_completo.gb` (32.768 bytes, ROM MBC1/None estándar de 32 KB).
-
----
-
-## 5. Controles del Videojuego
-
-| Acción | Control Game Boy | Tecla en BGB (Mapeo Estándar) |
-| :--- | :--- | :--- |
-| **Menú: Cambiar selección de nivel** | D-Pad Arriba / Abajo | Flechas Arriba / Abajo |
-| **Menú: Iniciar nivel seleccionado** | Botón A / START | Tecla `S` / `Z` / `Enter` |
-| **Juego: Mover personaje** | D-Pad Izquierda / Derecha | Flechas Izquierda / Derecha |
-| **Juego: Saltar** | Botón B / D-Pad Arriba | Tecla `A` / `X` / Flecha Arriba |
-| **Juego: Disparar proyectil** | Botón A | Tecla `S` / `Z` |
-| **Fin de Partida: Reintentar nivel** | START | Tecla `Enter` |
-| **Fin de Partida: Volver al menú** | Botón B / SELECT | Tecla `A` / `X` / Barra Espaciadora |
-
----
-
-## 6. Verificación de Calidad
-
-El proyecto cuenta con una suite de pruebas automatizadas reproducibles (`pruebas/test_completo.py`) que ejecuta el binario sobre el emulador `PyBoy` sin intervención manual, validando:
-- Arranque del menú y navegación del cursor.
-- Carga de los 3 niveles y streaming circular de VRAM (>256 px).
-- Gravedad, salto y colisión con plataformas.
-- Patrullaje de enemigos y rebote sin atravesar bloques.
-- Sistema de disparo, impacto de proyectil y recolección de monedas.
-- Condiciones de derrota y victoria.
-
-Para ejecutar las pruebas:
-```cmd
-python pruebas/test_completo.py
-```
-Resultado verificado: **13/13 pruebas aprobadas (100% PASS)**.
-
----
-
-## 7. Limitaciones y Validación en Hardware
-El videojuego ha sido probado y verificado al 100% mediante emulación de precisión de ciclo (BGB) y pruebas automatizadas (PyBoy). La validación física en la placa FPGA de la consola FPGBC queda reservada para las pruebas presenciales de laboratorio del equipo.
+**Proyecto académico – Universidad Nacional de Colombia**  
+**Repositorio:** `digital-un-2026-2/FPGBC_juego`

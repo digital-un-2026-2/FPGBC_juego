@@ -1,0 +1,13 @@
+GBDK_HOME ?= C:/gbdk/
+
+LCC   = $(GBDK_HOME)bin/lcc
+SRC   = ../src/main.c ../src/game.c ../src/link.c ../src/sound.c ../assets/tiles.c ../src/hal_gbdk.c
+INC   = ../include
+HDR   = $(INC)/hal.h $(INC)/game.h $(INC)/tiles.h $(INC)/link.h $(INC)/sound.h
+FLAGS = -DPLATFORM_GBDK -DUSE_SOUND -Wm-ynPONG -I$(INC)
+
+../assets/pong.gb: $(SRC) $(HDR)
+	$(LCC) $(FLAGS) -o ../assets/pong.gb $(SRC)
+
+clean:
+	rm -f ../assets/pong.gb *.o *.lst *.map *.sym *.asm *.ihx *.noi ../src/*.o ../src/*.lst ../src/*.asm ../src/*.sym ../assets/*.o ../assets/*.lst ../assets/*.asm ../assets/*.sym
