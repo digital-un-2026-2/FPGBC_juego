@@ -7,20 +7,23 @@
 #   make             -> pong.bin           (cargar con: litex_term /dev/ttyUSB0 --kernel=pong.bin)
 #   make cartucho    -> pong_cartucho.gb   (quemar con Quemador/pc/fpgbc_cart.py)
 #
-# La logica del juego se toma de ../../../pongv2 (game.c, link.c, tiles.c, main.c)
+# La logica del juego se toma de ../../../../Juegos/Pong (game.c, link.c, tiles.c, main.c)
 # sin copiarla: si alguien mejora el juego, aqui se recompila igual.
 
-BUILD_DIR  ?= ../../build/consola
-PONG_DIR   ?= ../../../pongv2
-DIGITAL_UN ?= ../../../../FPGBC_digital_UN
-GFX_DIR    ?= $(DIGITAL_UN)/soc/FPGBC_pantalla/sw
-BOOT_DIR   := ../cart_boot
+BUILD_DIR   ?= ../../build/consola
+PONG_DIR    ?= ../../../../Juegos/Pong
+PONG_SRC    := $(PONG_DIR)/src
+PONG_INC    := $(PONG_DIR)/include
+PONG_ASSETS := $(PONG_DIR)/assets
+DIGITAL_UN  ?= ../../../../FPGBC_digital_UN
+GFX_DIR     ?= $(DIGITAL_UN)/soc/FPGBC_pantalla/sw
+BOOT_DIR    := ../cart_boot
 
 include $(BUILD_DIR)/software/include/generated/variables.mak
 include $(SOC_DIRECTORY)/software/common.mak
 
-# hal_scene.c reemplaza a hal_pc.c / hal_fpgbc.c del pongv2
-INCLUDES += -I$(PONG_DIR) -I$(GFX_DIR) -I$(DIGITAL_UN)/firmware -I.
+# hal_scene.c reemplaza a hal_pc.c / hal_fpgbc.c de Juegos/Pong
+INCLUDES += -I$(PONG_INC) -I$(GFX_DIR) -I$(DIGITAL_UN)/firmware -I.
 OBJECTS = crt0.o main.o game.o link.o tiles.o hal_scene.o gfx.o
 
 COMMA = ,
@@ -64,8 +67,8 @@ MAIN_RAM_SIZE = $(shell sed -n 's/^\#define MAIN_RAM_SIZE \(0x[0-9a-fA-F]*\).*/\
 
 -include $(OBJECTS:.o=.d)
 
-# PONG_DIR primero: su main.c debe ganarle al main.c de la BIOS
-VPATH = $(PONG_DIR):$(CPU_DIRECTORY):$(GFX_DIR)
+# PONG_SRC primero: su main.c debe ganarle al main.c de la BIOS
+VPATH = $(PONG_SRC):$(PONG_ASSETS):$(CPU_DIRECTORY):$(GFX_DIR)
 
 %.o: %.c
 	$(compile)
