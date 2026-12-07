@@ -12,7 +12,7 @@
  *            Aqui: raqueta J1 -> sprite 0, raqueta J2 -> sprite 1,
  *            pelota -> sprite 2. Las piezas 1..3 de cada raqueta se ignoran.
  *  FONDO     la cancha (paredes y red) esta en la ROM de fondo
- *            (soc/roms_pong/background_rgb.hex), no se dibuja por software.
+ *            (roms_pong/background_rgb.hex), no se dibuja por software.
  *  TEXTO     game.c escribe letras y numeros como tiles del fondo. Se guardan
  *            en un mapa sombra de 20x18 y en cada cuadro se elige UNA fila
  *            para mostrar en el HUD (15 columnas):
@@ -20,14 +20,17 @@
  *              2) si no hay, la primera fila con texto fuera del marcador
  *                 (PAUSA, GANASTE, SIN CONEXION...)
  *              3) si no hay, la fila del marcador.
- *  BOTONES   game_buttons (activos en bajo) -> mascara BTN_* de hal.h.
+ *  BOTONES   game_buttons (activos en bajo, con antirrebote de 2 cuadros) ->
+ *            mascara BTN_* de hal.h.
  *  ENLACE    1 VS 1 por el mismo UART del GB Link (el de litex_term).
  *  SONIDO    todavia no hay pin de audio identificado: hal_tone no hace nada.
- *  CUADRO    gfx_commit(true) espera el VSync (~63 Hz). Si no hay panel
- *            conectado, se marca el ritmo con timer0 (60 Hz).
+ *  CUADRO    gfx_commit(true) publica escena y espera el VSync (~63 Hz).
  */
 #include <stdbool.h>
 #include <stdint.h>
+#ifdef HAL_DEBUG
+#include <stdio.h>
+#endif
 
 #include <generated/csr.h>
 #include <generated/soc.h>
@@ -39,7 +42,7 @@
 #include "hal.h"
 #include "tiles.h"
 
-/* Geometria: igual que en soc/roms_pong/generar_roms.py */
+/* Geometria: igual que en roms_pong/generar_roms.py */
 #define OFS_X  20
 #define OFS_Y  28
 
@@ -57,32 +60,15 @@
 static uint8_t mapa[MAP_H][MAP_W];      /* tiles de texto que escribio game.c */
 static bool    mapa_cambio = true;
 static char    hud_actual[GFX_HUD_COLS];
-static bool    hay_panel;
 
-/* ---------------------------------------------------------------- tiempo */
-#ifdef CSR_TIMER0_BASE
-static void timer_cuadro_inicia(void)
-{
-    timer0_en_write(0);
-    timer0_reload_write(0);
-    timer0_load_write(CONFIG_CLOCK_FREQUENCY / 60);
-    timer0_en_write(1);
-}
-static void timer_cuadro_espera(void)
-{
-    do {
-        timer0_update_value_write(1);
-    } while (timer0_value_read() != 0);
-}
-#else
-static void timer_cuadro_inicia(void) {}
-static void timer_cuadro_espera(void) {}
-#endif
+/* Antirrebote por bit (2 muestras consecutivas iguales) */
+static uint8_t btn_prev_raw;
+static uint8_t btn_stable;
 
 /* ----------------------------------------------------------------- init */
 void hal_init(void)
 {
-    uint32_t espera;
+    uint32_t i;
 
 #ifdef CONFIG_CPU_HAS_INTERRUPT
     irq_setmask(0);
@@ -90,24 +76,27 @@ void hal_init(void)
 #endif
     uart_init();
 
-    /* El panel tarda en encender; si en ~2 s no responde, se juega sin el
-     * (sirve para probar por UART sin la pantalla conectada). */
-    hay_panel = false;
-    for (espera = 0; espera < 120; espera++) {
-        if (gfx_is_panel_ready()) { hay_panel = true; break; }
-        timer_cuadro_inicia();
-        timer_cuadro_espera();
-    }
+#ifdef HAL_DEBUG
+    printf("\n[pong] video_scene_status=0x%02lx",
+           (unsigned long)video_scene_status_read());
+#ifdef CSR_GAME_BUTTONS_BASE
+    printf(" game_buttons_in=0x%02lx\n",
+           (unsigned long)(game_buttons_in_read() & 0xFFu));
+#else
+    printf(" (sin CSR_GAME_BUTTONS_BASE)\n");
+#endif
+#endif
+
+    btn_prev_raw = 0;
+    btn_stable   = 0;
 
     gfx_sprite_hide(0);
     gfx_sprite_hide(1);
     gfx_sprite_hide(2);
     gfx_hud_puts(0, "               ");
-    for (espera = 0; espera < GFX_HUD_COLS; espera++)
-        hud_actual[espera] = ' ';
-    if (hay_panel)
-        gfx_commit(true);
-    timer_cuadro_inicia();
+    for (i = 0; i < GFX_HUD_COLS; i++)
+        hud_actual[i] = ' ';
+    gfx_commit(true);
 }
 
 void hal_shutdown(void) {}
@@ -218,17 +207,28 @@ void hal_hide_sprite(uint8_t id)
 /* -------------------------------------------------------------- botones */
 uint8_t hal_buttons(void)
 {
-    uint32_t n = game_buttons_in_read();      /* 0 = presionado */
-    uint8_t m = 0;
-    if (!(n & (1u << GAME_BUTTONS_UP)))     m |= BTN_UP;
-    if (!(n & (1u << GAME_BUTTONS_DOWN)))   m |= BTN_DOWN;
-    if (!(n & (1u << GAME_BUTTONS_LEFT)))   m |= BTN_LEFT;
-    if (!(n & (1u << GAME_BUTTONS_RIGHT)))  m |= BTN_RIGHT;
-    if (!(n & (1u << GAME_BUTTONS_A)))      m |= BTN_A;
-    if (!(n & (1u << GAME_BUTTONS_B)))      m |= BTN_B;
-    if (!(n & (1u << GAME_BUTTONS_START)))  m |= BTN_START;
-    if (!(n & (1u << GAME_BUTTONS_SELECT))) m |= BTN_SELECT;
-    return m;
+#ifdef CSR_GAME_BUTTONS_BASE
+    uint32_t n   = game_buttons_in_read();    /* activos en bajo: 0 = presionado */
+    uint8_t  raw = 0;
+    uint8_t  same;
+
+    if (!(n & (1u << GAME_BUTTONS_UP)))     raw |= BTN_UP;
+    if (!(n & (1u << GAME_BUTTONS_DOWN)))   raw |= BTN_DOWN;
+    if (!(n & (1u << GAME_BUTTONS_LEFT)))   raw |= BTN_LEFT;
+    if (!(n & (1u << GAME_BUTTONS_RIGHT)))  raw |= BTN_RIGHT;
+    if (!(n & (1u << GAME_BUTTONS_A)))      raw |= BTN_A;
+    if (!(n & (1u << GAME_BUTTONS_B)))      raw |= BTN_B;
+    if (!(n & (1u << GAME_BUTTONS_START)))  raw |= BTN_START;
+    if (!(n & (1u << GAME_BUTTONS_SELECT))) raw |= BTN_SELECT;
+
+    /* Solo actualiza cada bit si coincide en 2 cuadros seguidos */
+    same         = (uint8_t)~(raw ^ btn_prev_raw);
+    btn_stable   = (uint8_t)((btn_stable & (uint8_t)~same) | (raw & same));
+    btn_prev_raw = raw;
+    return btn_stable;
+#else
+    return 0;
+#endif
 }
 
 /* --------------------------------------------------------------- enlace */
@@ -258,11 +258,6 @@ int hal_frame(void)
         actualizar_hud();
         mapa_cambio = false;
     }
-    if (hay_panel) {
-        gfx_commit(true);              /* publica y espera el VSync */
-    } else {
-        timer_cuadro_espera();         /* sin panel: 60 Hz con timer0 */
-        timer_cuadro_inicia();
-    }
+    gfx_commit(true);              /* publica y espera el VSync (~63 Hz) */
     return 1;
 }

@@ -27,6 +27,7 @@
 #include <system.h>
 #include <irq.h>
 #include <libbase/uart.h>
+#include <lib_unal/game_buttons.h>
 
 #include "hal.h"
 
@@ -199,14 +200,14 @@ uint8_t hal_buttons(void)
     uint32_t in = ~game_buttons_in_read();
     uint8_t  b  = 0;
 
-    if (in & (1u << 0)) b |= BTN_A;
-    if (in & (1u << 1)) b |= BTN_B;
-    if (in & (1u << 2)) b |= BTN_START;
-    if (in & (1u << 3)) b |= BTN_SELECT;
-    if (in & (1u << 4)) b |= BTN_RIGHT;
-    if (in & (1u << 5)) b |= BTN_UP;
-    if (in & (1u << 6)) b |= BTN_DOWN;
-    if (in & (1u << 7)) b |= BTN_LEFT;
+    if (in & (1u << GAME_BUTTONS_A))      b |= BTN_A;
+    if (in & (1u << GAME_BUTTONS_B))      b |= BTN_B;
+    if (in & (1u << GAME_BUTTONS_START))  b |= BTN_START;
+    if (in & (1u << GAME_BUTTONS_SELECT)) b |= BTN_SELECT;
+    if (in & (1u << GAME_BUTTONS_RIGHT))  b |= BTN_RIGHT;
+    if (in & (1u << GAME_BUTTONS_UP))     b |= BTN_UP;
+    if (in & (1u << GAME_BUTTONS_DOWN))   b |= BTN_DOWN;
+    if (in & (1u << GAME_BUTTONS_LEFT))   b |= BTN_LEFT;
     return b;
 #else
     /* El SoC se construyo sin --with-game-buttons */
