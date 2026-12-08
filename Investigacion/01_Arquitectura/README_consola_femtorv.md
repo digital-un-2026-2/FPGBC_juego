@@ -70,16 +70,15 @@ grandes), `--sin-arranque-cartucho`, `--roms ''` (ROMs originales de FPGBC_panta
 
 ## Pong en la pantalla oficial
 
-`video_scene` tiene 3 sprites de 16x16, un HUD de 15 letras y un fondo fijo de 24x24. `hal_scene.c`
-traduce lo que pide `game.c` (pantalla 160x144 con tiles):
+`video_scene` tiene 3 sprites de 16×16, un HUD de 15 letras y un fondo de 24×24, todos recargables dinámicamente desde C. `hal_scene.c` traduce lo que pide `game.c` (pantalla 160×144 con tiles):
 
-- El campo se dibuja a la mitad (80x72) en `(20, 28)`: la raqueta de 8x32 queda en 4x16, justo un sprite.
-- Raqueta J1 = sprite 0, raqueta J2 = sprite 1, pelota = sprite 2. Paredes y red están en la ROM de fondo.
+- **Inicialización (`hal_init()` + `hal_load_tiles()`):** espera a que el panel esté listo (`gfx_wait_panel_ready()`), carga dinámicamente los patrones de raqueta y pelota (`gfx_pattern_load()`), dibuja la cancha en el fondo `24×24` (`gfx_bg_set_pixel()`) y convierte los tiles 2bpp de `game_tiles` para cargar la fuente completa del HUD (`gfx_font_clear()` + `gfx_font_load_glyph()`). Con esto el bitstream de la consola es genérico y no necesita sintetizarse con `roms_pong/`.
+- El campo se dibuja a la mitad (80×72) en `(20, 28)`: la raqueta de 8×32 queda en 4×16, justo un sprite.
+- Raqueta J1 = sprite 0, raqueta J2 = sprite 1, pelota = sprite 2.
 - El texto que `game.c` pone en el mapa de tiles sale en el HUD: la opción con el cursor del menú; si no
   hay, el mensaje (PAUSA, GANASTE...); si no, el marcador.
-- Sin panel conectado, el juego marca el ritmo con `timer0` (útil para probar por UART).
 
-Vista previa de la geometría: `pruebas/vista_previa.png`.
+Consulta más detalles en [`RISCV-FEMTO/firmware/consola_cart_boot/pong/README.md`](../../RISCV-FEMTO/firmware/consola_cart_boot/pong/README.md).
 
 ## Verificado y pendiente
 

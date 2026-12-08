@@ -56,12 +56,16 @@ Las direcciones salen del SoC generado por `soc/consola_target.py`, con las opci
 | `uart_rxtx` | 0x8200_3000 | L/E | byte del enlace; la librería `uart_read()` / `uart_write()` usa IRQ (línea 0) y colas |
 | `uart_rxempty` / `txfull` | 0x8200_3008 / 3004 | L | `hal_link_recv()` devuelve -1 si no hay nada; nunca espera |
 | `timer0_*` | 0x8200_2800… | L/E | ritmo de 60 Hz sin panel (línea 1) |
-| `video_scene_sprite_cfg` | 0x8200_3800 | E | `[1:0]` id, `[3:2]` patrón, `[4]` visible, `[12:5]` x, `[20:13]` y (con signo) |
-| `video_scene_sprite_color` | 0x8200_3804 | E | RGB888 |
-| `video_scene_hud_cfg` | 0x8200_3808 | E | `[3:0]` columna 0-14, `[11:4]` ASCII |
-| `video_scene_cmd` | 0x8200_380C | E | 1 COMMIT, 2 WRITE_HUD, 3 SET_SPRITE |
-| `video_scene_status` | 0x8200_3810 | L | `[0]` panel listo, `[4]` cmd_ready, `[5]` commit pendiente |
-| `cart_config` | 0x8200_0000 | L/E | `[7:0]` t_acc, `[8]` invertir D0..D7 (solo arranque y diagnóstico) |
+| `video_scene_sprite_cfg` | 0x8200_3000* | E | `[1:0]` id, `[3:2]` patrón, `[4]` visible, `[12:5]` x, `[20:13]` y (con signo) |
+| `video_scene_sprite_color` | 0x8200_3004* | E | RGB888 |
+| `video_scene_hud_cfg` | 0x8200_3008* | E | `[3:0]` columna 0-14, `[11:4]` ASCII |
+| `video_scene_mem_addr` | 0x8200_300C* | E | `[9:0]` dirección: patrón (`0..23`), fondo (`0..575`) o fuente (`0..1023`) |
+| `video_scene_mem_data` | 0x8200_3010* | E | `[7:0]` fila 1bpp (patrón/fuente) o `[23:0]` RGB888 (fondo) |
+| `video_scene_cmd` | 0x8200_3014* | E | `1` COMMIT, `2` WRITE_HUD, `3` SET_SPRITE, `4` WRITE_PAT, `5` WRITE_BG, `6` WRITE_FONT |
+| `video_scene_status` | 0x8200_3018* | L | `[0]` panel listo, `[4]` cmd_ready, `[5]` commit pendiente |
+| `cart_config` | 0x8200_0000 | L/E | `[7:0]` t_acc, `[8]` invertir D0..D7 (solo target `consola_target.py`) |
+
+*(\*Las direcciones exactas de `video_scene_*` se resuelven automáticamente vía `<generated/csr.h>` según el orden de CSRs del SoC sintetizado.)*
 
 Mapa de memoria: ROM/BIOS `0x0000_0000` (128 KB), SRAM `0x0100_0000` (8 KB: variables y pila),
 main_ram `0x4000_0000` (16 KB: código del juego, o 4 MB de PSRAM con `--integrated-main-ram-size 0`),
@@ -71,6 +75,8 @@ cartucho `0x2000_0000` (64 KB).
 
 | Función | Entra/sale | Contrato |
 |---|---|---|
+| `hal_init()` | inicializa | espera `gfx_wait_panel_ready()`, carga patrones de sprite (`gfx_pattern_load`) y fondo `24×24` (`gfx_bg_set_pixel`), oculta sprites y limpia HUD |
+| `hal_load_tiles(first, count, data)` | sale | limpia la fuente (`gfx_font_clear`) y carga los glifos del HUD (`0–9`, `A–Z`, `>`, `:`, `-`, `!`, `.`) convirtiendo `game_tiles` de 2bpp a 1bpp |
 | `hal_buttons()` | entra | máscara con 1 = presionado: `BTN_UP 0x01, DOWN 0x02, LEFT 0x04, RIGHT 0x08, A 0x10, B 0x20, START 0x40, SELECT 0x80` |
 | `hal_link_recv()` | entra | siguiente byte (0-255) o -1; no bloquea |
 | `hal_link_send(b)` | sale | encola un byte |

@@ -11,8 +11,14 @@
  *  SPRITES   game.c arma cada raqueta con 4 sprites de 8x8 y la pelota con 1.
  *            Aqui: raqueta J1 -> sprite 0, raqueta J2 -> sprite 1,
  *            pelota -> sprite 2. Las piezas 1..3 de cada raqueta se ignoran.
- *  FONDO     la cancha (paredes y red) esta en la ROM de fondo
- *            (roms_pong/background_rgb.hex), no se dibuja por software.
+ *            Los patrones (raqueta y pelota) se cargan dinamicamente en
+ *            hal_init() mediante gfx_pattern_load().
+ *  FONDO     la cancha (paredes y red) se carga dinamicamente en la memoria
+ *            de fondo 24x24 de video_scene en hal_init() con gfx_bg_set_pixel(),
+ *            sin depender de ROMs sintetizadas por juego.
+ *  FUENTE    hal_load_tiles() limpia la fuente del HUD y convierte los tiles
+ *            2bpp de game_tiles (0-9, A-Z, '>') mas puntuacion (':', '-', '!',
+ *            '.') cargandolos con gfx_font_load_glyph().
  *  TEXTO     game.c escribe letras y numeros como tiles del fondo. Se guardan
  *            en un mapa sombra de 20x18 y en cada cuadro se elige UNA fila
  *            para mostrar en el HUD (15 columnas):
@@ -24,7 +30,8 @@
  *            mascara BTN_* de hal.h.
  *  ENLACE    1 VS 1 por el mismo UART del GB Link (el de litex_term).
  *  SONIDO    todavia no hay pin de audio identificado: hal_tone no hace nada.
- *  CUADRO    gfx_commit(true) publica escena y espera el VSync (~63 Hz).
+ *  CUADRO    gfx_wait_panel_ready() en hal_init() y gfx_commit(true) en cada
+ *            cuadro para publicar escena y esperar el VSync (~63 Hz).
  */
 #include <stdbool.h>
 #include <stdint.h>
