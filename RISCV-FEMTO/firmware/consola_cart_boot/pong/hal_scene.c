@@ -65,6 +65,37 @@ static char    hud_actual[GFX_HUD_COLS];
 static uint8_t btn_prev_raw;
 static uint8_t btn_stable;
 
+/* ------------------------------------------------------- carga de assets */
+static void cargar_graficos_pong(void)
+{
+    static const uint8_t pat_raqueta[8] = {
+        0xC0u, 0xC0u, 0xC0u, 0xC0u, 0xC0u, 0xC0u, 0xC0u, 0xC0u
+    };
+    static const uint8_t pat_pelota[8] = {
+        0xC0u, 0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+    };
+    uint8_t fila, col;
+
+    gfx_pattern_load(GFX_PAT_INVADER, pat_raqueta);
+    gfx_pattern_load(GFX_PAT_SAUCER,  pat_pelota);
+    gfx_pattern_load(GFX_PAT_CANNON,  pat_raqueta);
+
+    /* Fondo 24x24: cancha con paredes y red (misma geometria que generar_roms.py) */
+    for (fila = 0u; fila < GFX_BG_H; fila++) {
+        for (col = 0u; col < GFX_BG_W; col++) {
+            uint32_t color = GFX_RGB(0x00, 0x00, 0x00);
+            if (col >= 4u && col <= 19u && fila >= 7u && fila <= 19u) {
+                color = GFX_RGB(0x0A, 0x2A, 0x18);
+                if (fila == 7u || fila == 19u)
+                    color = GFX_RGB(0xC8, 0xC8, 0xC8);
+                else if (col == 11u && (fila & 1u) == 0u)
+                    color = GFX_RGB(0x3C, 0x6A, 0x4C);
+            }
+            gfx_bg_set_pixel(col, fila, color);
+        }
+    }
+}
+
 /* ----------------------------------------------------------------- init */
 void hal_init(void)
 {
@@ -87,6 +118,9 @@ void hal_init(void)
 #endif
 #endif
 
+    gfx_wait_panel_ready();
+    cargar_graficos_pong();
+
     btn_prev_raw = 0;
     btn_stable   = 0;
 
@@ -101,10 +135,35 @@ void hal_init(void)
 
 void hal_shutdown(void) {}
 
-/* Los tiles los dibuja el hardware (ROMs): no hay que cargarlos */
+static char tile_a_ascii(uint8_t t);
+
+/* Carga la fuente del HUD desde los tiles 2bpp del juego (0-9, A-Z, '>') */
 void hal_load_tiles(uint8_t first, uint8_t count, const uint8_t *data)
 {
-    (void)first; (void)count; (void)data;
+    static const uint8_t glifo_dos_puntos[8] = {0x00, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x00};
+    static const uint8_t glifo_guion[8]      = {0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00};
+    static const uint8_t glifo_exclam[8]     = {0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x18, 0x00};
+    static const uint8_t glifo_punto[8]      = {0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00};
+    uint8_t i, r;
+
+    if (data == 0)
+        return;
+
+    gfx_font_clear();
+    for (i = 0u; i < count; i++) {
+        char c = tile_a_ascii((uint8_t)(first + i));
+        if (c != ' ') {
+            uint8_t rows[8];
+            const uint8_t *tile = data + ((uint32_t)i * 16u);
+            for (r = 0u; r < 8u; r++)
+                rows[r] = (uint8_t)(tile[2u * r] | tile[2u * r + 1u]);
+            gfx_font_load_glyph(c, rows);
+        }
+    }
+    gfx_font_load_glyph(':', glifo_dos_puntos);
+    gfx_font_load_glyph('-', glifo_guion);
+    gfx_font_load_glyph('!', glifo_exclam);
+    gfx_font_load_glyph('.', glifo_punto);
 }
 
 /* ---------------------------------------------------------------- texto */
