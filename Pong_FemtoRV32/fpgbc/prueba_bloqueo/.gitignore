@@ -1,0 +1,18 @@
+# Archivos intermedios de compilacion
+*.o
+*.d
+*.elf
+*.map
+*.lst
+*.backup
+
+# Archivos temporales
+__pycache__/
+*.pyc
+
+# Binario generado durante la compilacion
+/pong.bin
+
+# Simulacion RTL
+/tests/rtl/sim_pong_cdc
+/tests/rtl/*.vcd
