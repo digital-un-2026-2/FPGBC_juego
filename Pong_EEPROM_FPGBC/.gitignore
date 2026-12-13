@@ -1,0 +1,13 @@
+# Archivos temporales de compilacion y simulacion
+build/
+simulacion/eeprom/build/
+simulacion/eeprom/logs/
+*.vvp
+*.vcd
+*.o
+*.d
+*.elf
+*.bin
+*.map
+__pycache__/
+*.pyc
