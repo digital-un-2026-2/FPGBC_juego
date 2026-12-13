@@ -22,8 +22,9 @@ BOOT_DIR    := ../cart_boot
 include $(BUILD_DIR)/software/include/generated/variables.mak
 include $(SOC_DIRECTORY)/software/common.mak
 
-# hal_scene.c reemplaza a hal_pc.c / hal_fpgbc.c de Juegos/Pong
-INCLUDES += -I$(PONG_INC) -I$(GFX_DIR) -I$(DIGITAL_UN)/firmware -I.
+# hal_scene.c y game.c en esta carpeta reemplazan a hal_pc.c / game.c de Juegos/Pong
+# para aprovechar el HUD 15x15 de video_scene y la EEPROM oficial (lib_unal).
+INCLUDES += -I. -I$(PONG_INC) -I$(GFX_DIR) -I$(DIGITAL_UN)/firmware
 OBJECTS = crt0.o main.o game.o link.o tiles.o hal_scene.o gfx.o
 
 COMMA = ,
@@ -67,8 +68,9 @@ MAIN_RAM_SIZE = $(shell sed -n 's/^\#define MAIN_RAM_SIZE \(0x[0-9a-fA-F]*\).*/\
 
 -include $(OBJECTS:.o=.d)
 
-# PONG_SRC primero: su main.c debe ganarle al main.c de la BIOS
-VPATH = $(PONG_SRC):$(PONG_ASSETS):$(CPU_DIRECTORY):$(GFX_DIR)
+# Directorio local primero (game.c y hal_scene.c para video_scene 15x15);
+# luego PONG_SRC para que main.c sea el de Pong y no el de la BIOS.
+VPATH = .:$(PONG_SRC):$(PONG_ASSETS):$(CPU_DIRECTORY):$(GFX_DIR)
 
 %.o: %.c
 	$(compile)
