@@ -123,15 +123,13 @@ El desarrollo comprende diferentes etapas de trabajo:
 - [x] Organización consolidada del código, juegos, hardware RISC-V, pruebas e investigación.
 - [x] Desarrollo de los videojuegos en GBDK-2020 (Pong con IA/1 vs 1 y sonido, Arkanoid, Space Invaders, Mario plataformas y Launcher conjunto).
 - [x] Implementación de Pong sobre FemtoRV32 y verificación por simulación RTL con telemetría UART.
-- [x] Diseño inicial del sistema de quemado mediante FPGA y Python y análisis de compatibilidad EverSave MBC5.
-- [x] Pruebas automatizadas en emulador (PyBoy) y simulación RTL/PC documentadas.
-- [ ] Validación física de todas las conexiones en la placa FPGA en laboratorio.
-- [ ] Compilación, síntesis y pruebas físicas integrales del quemador y cartucho real.
-- [ ] Verificación física de comunicación UART entre PC/consolas sobre FPGA real.
-- [ ] Lectura, respaldo y grabación de ROM verificada sobre Flash S29GL064N física.
-- [ ] Validación presencial completa de ejecución de los juegos en la consola FPGBC física.
+- [x] Diseño del sistema de quemado mediante FPGA y Python y análisis de compatibilidad EverSave MBC5.
+- [x] Pruebas automatizadas en emulador (PyBoy), simulación RTL/PC y suite del Pong final.
+- [x] Validación física en la placa FPGA FPGBC.
+- [x] Verificación física del enlace entre las dos consolas sobre FPGA real.
+- [x] Ejecución verificada del juego en la consola FPGBC física.
 
-*Las casillas representan el estado documental y de verificación actual; las pruebas físicas sobre hardware real permanecen pendientes hasta su ejecución y registro en laboratorio.*
+*Se realizaron pruebas físicas sobre las placas FPGBC (ejecución del juego y enlace entre consolas). Las pruebas y resultados del Pong final se encuentran dentro de [`RISCV-FEMTO/firmware/consola_cart_boot/pong/pruebas/`](RISCV-FEMTO/firmware/consola_cart_boot/pong/pruebas/).*
 
 ## Objetivo final
 

@@ -12,7 +12,7 @@ Las direcciones salen del SoC generado por `soc/consola_target.py`, con las opci
                       ┌──────────────────────────────────────────┐
   8 botones ─────────►│                                          │────► Pantalla: 3 sprites + HUD (video_scene)
   UART RX (GB Link) ─►│              JUEGO (Pong)                │────► UART TX (GB Link): paquetes 1 VS 1
-  Estado del panel ──►│   corre en la FemtoRV, desde main_ram    │────► (Sonido: pendiente, sin pin)
+  Estado del panel ──►│   corre en la FemtoRV, desde main_ram    │────► Sonido: AudioAPU / TC8002D (pines 56, 57, 58)
   Reloj de cuadro ───►│                                          │
                       └──────────────────────────────────────────┘
                         ▲ al encender: el juego llega desde el CARTUCHO (cart_boot lo copia a la RAM)
@@ -28,7 +28,7 @@ Las direcciones salen del SoC generado por `soc/consola_target.py`, con las opci
 | S2 | 15 caracteres del HUD | sale | `video_scene_hud_cfg` | comando WRITE_HUD |
 | S3 | Publicar el cuadro | sale | `video_scene_cmd` = COMMIT | una vez por cuadro |
 | S4 | Byte enviado al otro jugador | sale | UART del GB Link (pin 27 = Serial Out) | 8N1, 115200 baudios |
-| S5 | Tono (Hz) | sale | `hal_tone()` | **sin hardware todavía** (amplificador TC8002D sin pin identificado) |
+| S5 | Tono (Hz) | sale | `hal_tone()` (`AudioAPU` / `FPGBC_sonido`) | PWM hacia amplificador `TC8002D` (pines `56` `audio_l`, `57` `audio_r`, `58` `amp_sd`; volumen físico en pines `119` `Vol+` y `121` `Vol-`) |
 
 ## 2. Nivel físico (pines de la GW2AR-18)
 
@@ -44,6 +44,8 @@ Las direcciones salen del SoC generado por `soc/consola_target.py`, con las opci
 | Cartucho D0-D7 | 45 … 38 | **por confirmar el orden** con `cart_test` |
 | Cartucho /WR, /RD, /CS, CLK | 61, 62, 63, 60 | |
 | OE (control) / DIR (datos) | 48 / 59 | DIR = 1 lee del cartucho |
+| Audio PWM (`audio_l`, `audio_r`, `amp_sd`) | 56, 57, 58 | `LVCMOS33`, amplificador `TC8002D` (`FPGBC_sonido`, `amp_sd = 0` activo) |
+| Botones de volumen (`Vol+`, `Vol-`) | 119, 121 | `LVCMOS25`, pull-up interno, activos en bajo |
 
 ## 3. Nivel de registros (lo que ve la CPU)
 
@@ -83,7 +85,7 @@ cartucho `0x2000_0000` (64 KB).
 | `hal_set_sprite(id, x, y, tile)` | sale | coordenadas de juego (160x144). Ids usados: 0 = raqueta J1, 4 = raqueta J2, 8 = pelota (1-3 y 5-7 se ignoran) |
 | `hal_hide_sprite(id)` | sale | oculta |
 | `hal_set_bg(tx, ty, tile)` | sale | texto en mapa 20x18; el HAL muestra una fila en el HUD |
-| `hal_tone(hz)` | sale | 0 = silencio (sin hardware) |
+| `hal_tone(hz)` | sale | 0 = silencio; enlazado a `AudioAPU` (`TC8002D`, pines 56/57/58) vía `hal_audio.c` con `-DUSE_SOUND` |
 | `hal_frame()` | sincroniza | publica todo y espera el siguiente cuadro |
 
 Conversión a la pantalla (en `hal_scene.c`): `x_pantalla = 20 + x/2`, `y_pantalla = 28 + y/2`.

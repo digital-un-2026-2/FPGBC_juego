@@ -7,7 +7,8 @@
  *   - Botones FPGBC con antirrebote HW (0x0041_0000)
  *   - UART 57600 8N1 con FIFOs RX/TX sobre GB Link (0x0040_0000)
  *   - Timer de cuadro y estado MIPI (0x0043_0000)
- *   - Audio: diferido hasta confirmar el pin fisico de TC8002D.
+ *   - Audio: pines identificados en FPGBC_digital_UN/FPGBC_sonido (audio_l=56,
+ *     audio_r=57, amp_sd=58, vol_up=119, vol_down=121); en este HAL standalone queda en silencio.
  */
 #include "hal.h"
 #include "soc_regs.h"
@@ -155,7 +156,7 @@ int hal_link_recv(void)
 
 void hal_tone(uint16_t hz)
 {
-    /* Audio diferido hasta identificar el pin fisico del amplificador TC8002D */
+    /* Pines fisicos identificados en FPGBC_digital_UN/FPGBC_sonido: audio_l=56, audio_r=57, amp_sd=58 */
     (void)hz;
 }
 

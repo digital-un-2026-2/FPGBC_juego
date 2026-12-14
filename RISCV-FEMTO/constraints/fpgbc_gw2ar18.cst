@@ -90,4 +90,5 @@ IO_PORT "HS_CLK_P" IO_TYPE=LVDS25 PULL_MODE=NONE;
 IO_LOC  "HS_CLK_N" 112;
 IO_PORT "HS_CLK_N" IO_TYPE=LVDS25 PULL_MODE=NONE;
 
-// --- Audio TC8002D [DIFERIDO: pin fisico en PCB pendiente de identificacion] ---
+// --- Audio TC8002D y volumen (pines identificados en FPGBC_digital_UN/FPGBC_sonido: ---
+// audio_l=56, audio_r=57, amp_sd=58 [LVCMOS33]; volume_up=119, volume_down=121 [LVCMOS25]) ---
