@@ -1,0 +1,35 @@
+--- a/RISCV-FEMTO/firmware/consola_cart_boot/pong/game.c
++++ b/RISCV-FEMTO/firmware/consola_cart_boot/pong/game.c
+@@ -415,11 +415,17 @@
+     num[nlen++] = (char)('0' + w);
+     num[nlen]   = '\0';
+ 
+-    /* "WINS:" + 1..3 digitos alineados al borde derecho (cols 9..14 o 7..14) */
+-    wcol = (uint8_t)(HUD_W - (5u + nlen));
+-    if (wcol < 8u) wcol = 8u;
+-    hal_scene_hud_puts(wcol, row, "WINS:");
+-    hal_scene_hud_puts((uint8_t)(wcol + 5u), row, num);
++    /* "WINS:" + 1..2 digitos alineados al borde derecho. Con 3 digitos (100+)
++     * se abrevia a "W:" para que flecha + nombre de 7 + numero quepan en 15
++     * columnas (antes 100 se veia como "WINS:10"; prueba L6). */
++    {
++        const char *etq  = (nlen > 2u) ? "W:" : "WINS:";
++        uint8_t     elen = (nlen > 2u) ? 2u : 5u;
++        wcol = (uint8_t)(HUD_W - (elen + nlen));
++        if (wcol < 8u) wcol = 8u;
++        hal_scene_hud_puts(wcol, row, etq);
++        hal_scene_hud_puts((uint8_t)(wcol + elen), row, num);
++    }
+ }
+ 
+ static void draw_profile_line(uint8_t row)
+@@ -474,7 +480,8 @@
+         const char *p2 = local_p2_name();
+         uint8_t p2len = 0u;
+         hal_scene_hud_puts(0u, 0u, active_user_name());
+-        while (p2len < 7u && p2[p2len] != '\0') p2len++;
++        /* hasta 8 letras: "INVITADO" se cortaba en "INVITAD" (prueba N9) */
++        while (p2len < 8u && p2[p2len] != '\0') p2len++;
+         hal_scene_hud_puts((uint8_t)(HUD_W - p2len), 0u, p2);
+     } else {
+         hal_scene_hud_puts(0u, 0u, active_user_name());
