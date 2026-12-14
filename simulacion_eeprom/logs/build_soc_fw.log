@@ -1,0 +1,6 @@
+Memory region         Used Size  Region Size  %age Used
+        CODE_ROM:         796 B        24 KB      3.24%
+        DATA_RAM:           0 B         8 KB      0.00%
+   text	   data	    bss	    dec	    hex	filename
+    796	      0	      0	    796	    31c	build/fw_soc_eeprom.elf
+[bin2hex] OK: 796 B / 32768 B (2.4%) -> build/fw_soc_eeprom.hex + build/fw_soc_eeprom_b[0..3].hex

@@ -1,0 +1,3 @@
+VCD info: dumpfile simulation/results/tb_soc_base.vcd opened for output.
+PASS [tb_soc_base]: pong_soc completo verificado @ 40 MHz / 57600 baud (status=0xc0de0003, cyc=90638)
+../testbenches/tb_soc_base.v:100: $finish called at 2329062500 (1ps)

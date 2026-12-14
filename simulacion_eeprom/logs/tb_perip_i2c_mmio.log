@@ -1,0 +1,16 @@
+VCD info: dumpfile logs/tb_perip_i2c_mmio.vcd opened for output.
+[PASS] 01. REG_ID=0x24C00100 y REG_DEV por defecto=0x50
+[PASS] 02. Enmascarado de ancho correcto en REG_ADDR[8:0], REG_WDATA[7:0], REG_DEV[6:0]
+[PASS] 03. cs=0 ignora escritura y lectura (d_out conserva valor previo)
+[PASS] 04. Latencia sincrona de lectura exactamente 1 ciclo
+[PASS] 05. Combinacion cs && rd && wr simultanea: lee previo (0x33) y actualiza (0x77)
+[PASS] 06. Status antes/durante/despues y bloqueo de escrituras CSR mientras busy==1
+[PASS] 07. Transaccion protegida escribio y leyo dato correcto (0x020=0xA5)
+[PASS] 08. NACK reflejado en status y limpiado correctamente con clear_err
+[PASS] 09. Offsets invalidos (0x18, 0x1C) leen 0 y no corrompen estado
+[PASS] 10. Reset durante busy==1 limpia estado/registros y libera SDA/SCL
+============================================================
+RESUMEN tb_perip_i2c_mmio: PASS=10, FAIL=0
+============================================================
+PASS [tb_perip_i2c_mmio]: Todas las pruebas MMIO superadas.
+tb_perip_i2c_mmio.v:266: $finish called at 793225000 (1ps)
