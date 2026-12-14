@@ -17,10 +17,11 @@ Esta rama concentra el portafolio de trabajo personal desarrollado a lo largo de
 | [`simulacion_eeprom/`](simulacion_eeprom/) | Banco de pruebas RTL autocontenido en Icarus Verilog para el controlador I2C (`perip_i2c.v`) y modelo conductual de la EEPROM **ST24C04** (`st24c04_model.v`), con logs verificados (`19/19` y `10/10` PASS). |
 | [`evidencias/fpgbc_pong_eeprom_fisico.jpg`](evidencias/fpgbc_pong_eeprom_fisico.jpg) | Evidencia fotográfica de la prueba física de Pong con perfiles y persistencia EEPROM ejecutándose en la consola FPGBC real. |
 | [`PONG_RISCVPruebaUART/`](PONG_RISCVPruebaUART/) | Prototipo de simulación en PC con FemtoRV32 (SoC dual-FPGA standalone), PPU 160×144 DMG y visualizador gráfico Python por UART virtual optimizado a ~48 FPS (telemetría `PONG-UART-TLM v2` a 921600 8N1 con enlace simulado a 57600 8N1). |
-| [`Arkanoid/`](Arkanoid/) | Juego completo estilo Breakout/Arkanoid en C con GBDK-2020 (3 niveles, bloques 1–3 HP, audio APU y paleta CGB/DMG). |
-| [`Space_invaders/`](Space_invaders/) | Juego Space Invaders desarrollado en C con GBDK-2020. |
-| [`LAUNCHER_ACTUALIZADO/`](LAUNCHER_ACTUALIZADO/) | ROM y recursos del launcher / menú actualizado usado como referencia visual y de experiencia de usuario para Pong. |
-| [`codigo/`](codigo/), [`pruebas/`](pruebas/), [`recursos/`](recursos/) | Videojuego de plataformas de 3 niveles en C con GBDK-2020 (motor físico en punto fijo, enemigos con gravedad, disparo y audio chiptune) de la etapa inicial. |
+| [`juegos_gbdk/Arkanoid/`](juegos_gbdk/Arkanoid/) | Juego completo estilo Breakout/Arkanoid en C con GBDK-2020 (3 niveles, bloques 1–3 HP, audio APU y paleta CGB/DMG). |
+| [`juegos_gbdk/Space_invaders/`](juegos_gbdk/Space_invaders/) | Juego Space Invaders desarrollado en C con GBDK-2020. |
+| [`juegos_gbdk/LAUNCHER_ACTUALIZADO/`](juegos_gbdk/LAUNCHER_ACTUALIZADO/) | ROM y recursos del launcher / menú actualizado usado como referencia visual y de experiencia de usuario para Pong. |
+| [`juegos_gbdk/Plataformas/`](juegos_gbdk/Plataformas/) | Videojuego de plataformas de 3 niveles en C con GBDK-2020 (`codigo/`, `herramientas/`, `pruebas/`, `recursos/`, `compile.bat` e informes). |
+| [`juegos_gbdk/prototipos_iniciales/`](juegos_gbdk/prototipos_iniciales/) | Tiles, mapas y pruebas iniciales de GBDK-2020 (`Mapa.*`, `Nivel1.*`, `Tile1.*`, `Tile2.*`, `ejemplo.*`). |
 
 ---
 
@@ -84,6 +85,7 @@ Además del trabajo experimental y de simulación en esta rama personal, los sig
 
 Como punto de partida para dominar los gráficos por tiles/sprites 2bpp, mapas de fondo, entradas y canales de audio APU de Game Boy antes de migrar a RISC-V, se desarrollaron tres juegos en C con **GBDK-2020**:
 
-- **Plataformas (3 niveles)** (`codigo/juego_completo.c`): selector de nivel en español, físicas de gravedad en punto fijo, patrullas enemigas con colisión AABB, disparo de energía, gemas coleccionables en WRAM y audio chiptune nativo.
-- **Arkanoid / Breakout** ([`Arkanoid/README.md`](Arkanoid/README.md)): 3 niveles (`CLÁSICO`, `FORTALEZA`, `CIUDADELA`), bloques de 1 a 3 impactos, rebote direccional y audio APU.
-- **Space Invaders** (`Space_invaders/`): oleadas de enemigos, disparos y marcador en pantalla DMG/CGB.
+- **Plataformas (3 niveles)** ([`juegos_gbdk/Plataformas/codigo/juego_completo.c`](juegos_gbdk/Plataformas/codigo/juego_completo.c)): selector de nivel en español, físicas de gravedad en punto fijo, patrullas enemigas con colisión AABB, disparo de energía, gemas coleccionables en WRAM y audio chiptune nativo.
+- **Arkanoid / Breakout** ([`juegos_gbdk/Arkanoid/README.md`](juegos_gbdk/Arkanoid/README.md)): 3 niveles (`CLÁSICO`, `FORTALEZA`, `CIUDADELA`), bloques de 1 a 3 impactos, rebote direccional y audio APU.
+- **Space Invaders** ([`juegos_gbdk/Space_invaders/`](juegos_gbdk/Space_invaders/)): oleadas de enemigos, disparos y marcador en pantalla DMG/CGB.
+- **Prototipos iniciales** ([`juegos_gbdk/prototipos_iniciales/`](juegos_gbdk/prototipos_iniciales/)): mapas, tilesets y ROMs de prueba iniciales.
