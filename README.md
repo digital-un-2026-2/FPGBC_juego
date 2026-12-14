@@ -68,6 +68,18 @@ Entorno de simulación en tiempo real desarrollado en Ubuntu para depurar y obse
 - **Visualizador Python GTK/Cairo (`visual/pong_viewer.py`):** reconstruye en tiempo real la imagen original de Pong desde los paquetes binarios de telemetría (`PONG-UART-TLM v2` con CRC y envío diferencial de tiles/filas) sobre un puerto serie virtual PTY a `921600 8N1`, alcanzando **~48 FPS estables** (optimizado desde ~14 FPS iniciales).
 - **Ejecución rápida:** ver instrucciones completas en [`PONG_RISCVPruebaUART/README.md`](PONG_RISCVPruebaUART/README.md) (`make run-visual`).
 
+### Capturas de la simulación ejecutándose en PC
+
+| Menú principal (visualizador UART) | Partida 1P contra IA |
+| :---: | :---: |
+| ![Menú principal en visualizador UART](PONG_RISCVPruebaUART/simulation/results/live_gui_menu.png) | ![Partida 1P contra IA](PONG_RISCVPruebaUART/simulation/results/screen_03_partida_1p_ia.png) |
+
+| Ventana en vivo modo dual-FPGA | Partida 1 vs 1 por cable simulado |
+| :---: | :---: |
+| ![Ventana en vivo modo dual-FPGA](PONG_RISCVPruebaUART/simulation/results/live_gui_dual.png) | ![Partida 1 vs 1 por cable simulado](PONG_RISCVPruebaUART/simulation/results/screen_08_1vs1_cable.png) |
+
+Galería completa de las 11 capturas en [`PONG_RISCVPruebaUART/simulation/results/`](PONG_RISCVPruebaUART/simulation/results/).
+
 ---
 
 ## 5. Aportes integrados en la rama `main` oficial
