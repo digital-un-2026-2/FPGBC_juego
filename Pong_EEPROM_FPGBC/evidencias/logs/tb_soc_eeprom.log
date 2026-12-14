@@ -1,5 +1,0 @@
-VCD info: dumpfile logs/tb_soc_eeprom.vcd opened for output.
-[PASS] Fase 1 SoC: CSRs I2C, escritura/lectura ST24C04 (B0 y B1) y no colision OK (cyc=70826)
-[PASS] Fase 2 SoC: bus_fault verificado en direccion no mapeada 0x0046_0000
-PASS [tb_soc_eeprom]: Integracion pong_soc + perip_i2c + ST24C04 verificada (cyc=71436)
-tb_soc_eeprom.v:131: $finish called at 1786137500 (1ps)
