@@ -1,0 +1,17 @@
+# Investigación, Desarrollo, Pruebas y Resultados — Proyecto FPGBC
+
+Esta carpeta consolida toda la documentación técnica, auditorías, registros históricos de avance, prototipos iniciales, suites de pruebas y resultados visuales generados a lo largo de las distintas ramas del repositorio.
+
+---
+
+## Organización de Contenidos
+
+| Carpeta | Propósito | Archivos Destacados |
+| :--- | :--- | :--- |
+| **`01_Arquitectura/`** | Diseño de arquitectura de sistema, contrato de señales, guías de programación FPGA y propuesta de periférico de video. | [Arquitectura Pong RISC-V](01_Arquitectura/02_arquitectura_sistema_pong_riscv.md), [Guía programación FPGBC](01_Arquitectura/07_guia_programacion_fpgbc.md), [Señales Consola FemtoRV](01_Arquitectura/SENALES_consola_femtorv.md), [README Consola FemtoRV](01_Arquitectura/README_consola_femtorv.md), [Propuesta Video](01_Arquitectura/VIDEO_propuesta_periferico.md), [Integración FPGA Pong](01_Arquitectura/integracion_fpga_pong_femtorv.md) |
+| **`02_Investigacion/`** | Investigación de hardware FPGBC, estudio de núcleo de consola, auditorías técnicas y controlador MIPI DSI. | [Investigación y Estado del Juego](02_Investigacion/INVESTIGACION_Y_ESTADO_DEL_JUEGO.md), [Auditoría técnica Pong RISC-V](02_Investigacion/01_auditoria_tecnica_pong_riscv.md), [Auditoría hardware FPGBC](02_Investigacion/03_auditoria_hardware_fpgbc.md), [Auditoría MIPI DSI](02_Investigacion/05_auditoria_controlador_mipi.md) |
+| **`03_Desarrollo/`** | Bitácoras cronológicas de implementación, etapas de CPU/memoria, simulación UART, diseño 1 vs 1 y prototipo inicial de plataformas. | [Bitácora Pong RISC-V](03_Desarrollo/bitacora_desarrollo_pong_riscv.md), [Etapa 2 CPU/Memoria](03_Desarrollo/04_etapa2_cpu_memoria.md), [Simulación Visual UART](03_Desarrollo/08_simulacion_visual_uart.md), [Implementación 1 vs 1 Pong](03_Desarrollo/README_IMPLEMENTACION_1VS1_pong.md), [Prototipo inicial](03_Desarrollo/prototipo_inicial_plataformas/) |
+| **`04_Pruebas/`** | Suites automatizadas en Python (`PyBoy`), pruebas aisladas de color/sonido en GBC y shim/pruebas de simulador PC (`Mario + Pong`). | [Suite PyBoy Mario](04_Pruebas/mario_pyboy/test_completo.py), [Prueba Color y Sonido](04_Pruebas/prueba_color_sonido/), [Simulador PC Mario+Pong](04_Pruebas/simulador_pc_mario_pong/README_mario_pong.md) |
+| **`05_Resultados/`** | Evidencias visuales generadas por emulación PyBoy, reconstrucción UART de simulaciones RTL y vista previa de consola FemtoRV. | [Capturas Mario PyBoy](05_Resultados/mario_pruebas_capturas/), [Capturas Pong RISC-V UART](05_Resultados/pong_riscv_uart/), [Capturas Pong FemtoRV32 + GIF](05_Resultados/pong_femtorv32_sim/), [Vista previa Consola](05_Resultados/consola_femtorv/vista_previa.png) |
+| **`06_Informes/`** | Informes formales de revisión técnica y verificación integral. | [Informe Revisión Técnica](06_Informes/INFORME_REVISION_TECNICA.md), [Informe Integración y Verificación RISC-V](06_Informes/06_integracion_y_verificacion_pong_riscv.md) |
+| **`Estado_del_Proyecto/`** | Archivo histórico de los `README.md` de avance que reportaban el estado del proyecto en cada rama/subproyecto antes de la unificación. | [Estado rama Organizado](Estado_del_Proyecto/README_estado_rama_Organizado.md), [Estado rama daricor](Estado_del_Proyecto/README_estado_rama_daricor.md), [Estado Pong FemtoRV32](Estado_del_Proyecto/README_estado_Pong_FemtoRV32.md), [Estado PONG RISC-V UART](Estado_del_Proyecto/README_estado_PONG_RISCVPruebaUART.md), [Estado Pong v1](Estado_del_Proyecto/README_estado_pong_v1.md) |

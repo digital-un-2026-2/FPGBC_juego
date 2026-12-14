@@ -1,0 +1,35 @@
+diff --git a/basic_circuits/test_peripherals/rtl/Makefile b/basic_circuits/test_peripherals/rtl/Makefile
+index 3dc8d508..82fe7f31 100644
+--- a/basic_circuits/test_peripherals/rtl/Makefile
++++ b/basic_circuits/test_peripherals/rtl/Makefile
+@@ -450,3 +450,17 @@ $(LED_PANEL_MEM_FILES): %: $(LED_PANEL_DIR)/%
+ sim_quark sim_irq sim_quark_flash sim_post_syn_quark sim_post_syn_quark_efx svg svg_flash configure_icebreaker: | led_panel_assets
+ $(TARGET).json $(TARGET)_i5.json $(TARGET)_sugar.json $(TARGET)_i9.json: | led_panel_assets
+ build_tang_primer_25k build_gw2ar_eq144 $(TCL_SCRIPT) $(top).qpf create_files create_files_flash: | led_panel_assets
++
++.PHONY: sim_pong
++
++sim_pong: led_panel_assets
++	mkdir -p build/sim_pong
++	iverilog -g2012 -s bench -o build/sim_pong/pong bench_pong.v $(OBJS)
++	vvp build/sim_pong/pong
++
++.PHONY: sim_pong_rapido
++
++sim_pong_rapido: led_panel_assets
++	mkdir -p build/sim_pong_rapido
++	iverilog -g2012 -s bench -o build/sim_pong_rapido/pong bench_pong_rapido.v $(OBJS)
++	vvp build/sim_pong_rapido/pong
+diff --git a/basic_circuits/test_peripherals/rtl/cores/bram/bram.v b/basic_circuits/test_peripherals/rtl/cores/bram/bram.v
+index d05d0d27..552ab6d8 100644
+--- a/basic_circuits/test_peripherals/rtl/cores/bram/bram.v
++++ b/basic_circuits/test_peripherals/rtl/cores/bram/bram.v
+@@ -9,7 +9,7 @@ module bram (
+    input      [3:0]  mem_wmask  // masks for writing the 4 bytes (1=write byte) 
+ );
+ 
+-   reg [31:0] MEM [0:1023];
++   reg [31:0] MEM [0:8191];
+ 
+    initial begin
+        $readmemh("./firmware.hex",MEM);

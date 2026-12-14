@@ -1,0 +1,25 @@
+# menu principal: A sobre MARIO
+10 10
+14 00
+# menu de niveles de Mario: A para empezar el nivel 1
+60 10
+64 00
+# camina a la derecha y salta de vez en cuando (B)
+120 01
+200 21
+204 01
+300 21
+304 01
+400 21
+404 01
+500 21
+504 01
+d 5
+d 50
+d 100
+d 130
+d 230
+d 330
+d 430
+d 560
+d 700
