@@ -1,8 +1,0 @@
-*.elf
-*.bin
-*.hex
-*.map
-*.lst
-*.o
-*.vcd
-__pycache__/
