@@ -68,6 +68,47 @@ Y PRUEBAS     QUEMADO
 
 El diagrama representa el flujo general de desarrollo e integración. La grabación y ejecución en hardware físico completo dependen de la validación en laboratorio sobre la placa FPGA.
 
+## Máquina de estados principal del juego (Pong)
+
+El firmware integrado (`RISCV-FEMTO/firmware/consola_cart_boot/pong/game.c`) gestiona el ciclo completo de la partida mediante 7 estados principales:
+
+```mermaid
+stateDiagram-v2
+    [*] --> ST_TITLE : Inicio / eeprom_load_all()
+
+    ST_TITLE --> ST_SERVE : CONTRA IA o 1 VS 1 LOCAL
+    ST_TITLE --> ST_LINK_WAIT : 1 VS 1 CABLE
+
+    ST_LINK_WAIT --> ST_TITLE : Cancelar (BTN_B / BTN_SELECT)
+    ST_LINK_WAIT --> ST_SERVE : Handshake LINK_HOLA OK (MAESTRO / ESCLAVO)
+
+    ST_SERVE --> ST_PLAY : BTN_START (saque)
+    ST_PLAY --> ST_SERVE : Punto anotado (marcador < 7)
+
+    ST_PLAY --> ST_PAUSE : BTN_START
+    ST_PAUSE --> ST_PLAY : BTN_START (reanudar)
+    ST_PAUSE --> ST_TITLE : BTN_SELECT (volver al menu)
+
+    ST_PLAY --> ST_OVER : Marcador == 7 (ganar / perder + EEPROM)
+    ST_OVER --> ST_SERVE : BTN_START (revancha)
+    ST_OVER --> ST_TITLE : BTN_SELECT (volver al menu)
+
+    ST_SERVE --> ST_LOST : Timeout cable (120 cuadros sin datos)
+    ST_PLAY --> ST_LOST : Timeout cable (120 cuadros sin datos)
+    ST_PAUSE --> ST_LOST : Timeout cable (120 cuadros sin datos)
+    ST_LOST --> ST_TITLE : BTN_START o BTN_SELECT
+```
+
+| Estado | Función en `game.c` |
+|---|---|
+| `ST_TITLE` | Menú principal (`CONTRA IA`, `1 VS 1`, `TOP 3`), selección de dificultad, selector de usuario/rival y teclado virtual `6×6` para perfiles en EEPROM. |
+| `ST_LINK_WAIT` | Pantalla `CONECTANDO` en modo `1 VS 1 CABLE`; intercambia `LINK_HOLA` por GB Link (`38400 8N1`) y negocia roles `ROL_MAESTRO` / `ROL_ESCLAVO`. |
+| `ST_SERVE` | Posiciona paletas y pelota al centro esperando `BTN_START` para iniciar el saque. |
+| `ST_PLAY` | Partida activa: lectura de botones, IA (en 1P), física de pelota/rebotes, colisiones, sonido y sincronización maestro-esclavo. |
+| `ST_PAUSE` | Detiene la física y muestra `PAUSA`; permite reanudar (`BTN_START`) o regresar al menú (`BTN_SELECT`). |
+| `ST_OVER` | Pantalla `GANASTE` / `PERDISTE` al alcanzar `WIN_SCORE = 7`; registra una sola vez la victoria local y el `TOP 3` en la EEPROM ST24C04 (`eeprom_on_match_over`). |
+| `ST_LOST` | Pantalla `SIN CONEXION` si pasan `120` cuadros (`LINK_TIMEOUT`) sin recibir paquetes válidos del enlace por cable. |
+
 ## Estructura del repositorio
 
 El repositorio está organizado en cuatro directorios principales que separan claramente los juegos, la arquitectura RISC-V/FPGA, el quemador y toda la documentación e investigación:
