@@ -111,14 +111,24 @@ enum {
     PAG_TOP3,
     PAG_LOCAL_P2,
     PAG_CONFIRM_USER,
-    PAG_KEYBOARD
+    PAG_KEYBOARD,
+    PAG_PERFILES,
+    PAG_PERFIL_ACT,
+    PAG_CONFIRM_DEL
 };
-enum { MODO_IA, MODO_1VS1, MODO_TOP3, MODO_COUNT };
+enum { MODO_IA, MODO_1VS1, MODO_TOP3, MODO_PERFILES, MODO_COUNT };
 enum { ENL_LOCAL, ENL_CABLE, ENL_COUNT };
 
-static const char *const nombres_modo[MODO_COUNT] = { "CONTRA IA", "1 VS 1", "TOP 3" };
+static const char *const nombres_modo[MODO_COUNT] = { "CONTRA IA", "1 VS 1", "TOP 3", "PERFILES" };
 static const char *const nombres_dif[DIF_COUNT]   = { "FACIL", "NORMAL", "DIFICIL" };
 static const char *const nombres_enl[ENL_COUNT]   = { "LOCAL", "CABLE" };
+
+#define USER_BAR_ROW    10u
+#define PF_OPT_ADD      0xFEu
+#define PF_OPT_CLR_TOP3 0xFFu
+#define DEL_TARGET_TOP3 0xFFu
+#define KB_MODE_ADD     0u
+#define KB_MODE_EDIT    1u
 
 /* Teclado en pantalla 6x6 (A-Z, 0-9) que cabe limpio en 15 columnas */
 static const char kb_chars[6][6] = {
@@ -155,6 +165,13 @@ static uint8_t confirm_sel;
 static uint8_t kb_row, kb_col;
 static char    kb_buf[EEPROM_SCORES_MAX_NAME_LEN + 1];
 static uint8_t kb_len;
+static uint8_t kb_mode;
+static uint8_t kb_ret_pag;
+
+static uint8_t pf_list[MAX_PERFIL_SLOTS + 2];
+static uint8_t pf_count, pf_sel;
+static uint8_t pf_edit_user, pf_act_sel, pf_act_ret_pag;
+static uint8_t del_target, del_sel;
 
 #define P2_OPT_GUEST 0xFEu
 #define P2_OPT_ADD   0xFFu
@@ -306,6 +323,73 @@ static void eeprom_add_user(const char *name)
 #ifdef EEPROM_I2C_BASE
     (void)perfil_guardar_nombre(slot, g_users[idx].nombre, true);
 #endif
+}
+
+static bool eeprom_rename_user(uint8_t idx, const char *name)
+{
+    char    norm[EEPROM_SCORES_MAX_NAME_LEN + 1];
+    uint8_t j;
+
+    if (idx >= g_user_count || name == 0 || name[0] == '\0')
+        return false;
+
+    copy_name_7(norm, name);
+    for (j = 0u; j < g_user_count; j++) {
+        if (j != idx && strcmp(g_users[j].nombre, norm) == 0)
+            return false;
+    }
+
+    copy_name_7(g_users[idx].nombre, norm);
+#ifdef EEPROM_I2C_BASE
+    (void)perfil_guardar_nombre(g_users[idx].slot_eeprom, g_users[idx].nombre, false);
+#endif
+    return true;
+}
+
+static void eeprom_delete_user(uint8_t idx)
+{
+    uint8_t i, slot;
+
+    if (idx >= g_user_count)
+        return;
+
+    slot = g_users[idx].slot_eeprom;
+#ifdef EEPROM_I2C_BASE
+    (void)perfil_reset(slot);
+#else
+    (void)slot;
+#endif
+
+    for (i = idx; i + 1u < g_user_count; i++)
+        g_users[i] = g_users[i + 1u];
+    g_user_count--;
+
+    if (g_user_count == 0u) {
+        copy_name_7(g_users[0].nombre, "JUG1");
+        g_users[0].victorias   = 0u;
+        g_users[0].slot_eeprom = 0u;
+        g_user_count           = 1u;
+        g_active_user          = 0u;
+#ifdef EEPROM_I2C_BASE
+        (void)perfil_guardar_nombre(0u, g_users[0].nombre, true);
+#endif
+    } else if (g_active_user == idx) {
+        g_active_user = 0u;
+    } else if (g_active_user > idx) {
+        g_active_user--;
+    }
+
+    if (g_active_user >= g_user_count)
+        g_active_user = 0u;
+    local_p2_user = P2_OPT_GUEST;
+}
+
+static void eeprom_reset_top3(void)
+{
+#ifdef EEPROM_I2C_BASE
+    (void)scores_reset();
+#endif
+    eeprom_load_top3_ram();
 }
 
 static void eeprom_on_match_over(void)
@@ -569,15 +653,15 @@ static void show_menu_page(uint8_t pag)
 
     if (pag == PAG_MODO) {
         user_cursor = g_active_user;
-        hal_scene_hud_puts(0u, 8u, "USUARIO");
-        hal_scene_hud_puts(10u, 8u, "SCORE");
-        draw_user_bar(9u);
-        draw_centered(12u, "PULSA START");
-        draw_centered(13u, "IZQ/DER:PERFIL");
+        hal_scene_hud_puts(0u, 9u, "USUARIO");
+        hal_scene_hud_puts(10u, 9u, "SCORE");
+        draw_user_bar(USER_BAR_ROW);
+        draw_centered(11u, "IZQ/DER:PERFIL");
+        draw_centered(12u, "START:OK A:EDIT");
     } else {
         draw_centered(4u, (pag == PAG_IA) ? "CONTRA LA IA" : "1 VS 1");
-        draw_centered(12u, "START JUGAR");
-        draw_centered(13u, "SELECT VOLVER");
+        draw_centered(11u, "START JUGAR");
+        draw_centered(12u, "SELECT VOLVER");
     }
     draw_menu_cursor();
 }
@@ -596,7 +680,111 @@ static void show_top3_page(void)
         uint8_t row = (uint8_t)(4u + (i << 1));
         draw_user_wins_row(row, g_top3[i].nombre, g_top3[i].score, (char)('1' + i));
     }
-    draw_centered(13u, "SELECT VOLVER");
+    draw_centered(12u, "SELECT VOLVER");
+}
+
+static void draw_perfiles_cursor(void)
+{
+    uint8_t i;
+    for (i = 0u; i < pf_count; i++)
+        hal_scene_hud_putc(0u, (uint8_t)(3u + (i << 1)), (i == pf_sel) ? '>' : ' ');
+}
+
+static void show_perfiles_page(void)
+{
+    uint8_t i;
+
+    menu_pag = PAG_PERFILES;
+    pf_count = 0u;
+    for (i = 0u; i < g_user_count; i++)
+        pf_list[pf_count++] = i;
+    if (g_user_count < MAX_PERFIL_SLOTS)
+        pf_list[pf_count++] = PF_OPT_ADD;
+    pf_list[pf_count++] = PF_OPT_CLR_TOP3;
+
+    if (pf_sel >= pf_count)
+        pf_sel = 0u;
+
+    hide_all_sprites();
+    hal_scene_bg_mode(SCENE_BG_MENU);
+    hal_scene_hud_clear();
+
+    draw_centered(1u, "PERFILES");
+    for (i = 0u; i < pf_count; i++) {
+        uint8_t row = (uint8_t)(3u + (i << 1));
+        uint8_t opt = pf_list[i];
+        if (opt < g_user_count)
+            draw_user_wins_row(row, g_users[opt].nombre, g_users[opt].victorias, ' ');
+        else if (opt == PF_OPT_ADD)
+            hal_scene_hud_puts(1u, row, "+AGREGAR USR");
+        else
+            hal_scene_hud_puts(1u, row, "BORRAR TOP 3");
+    }
+    draw_centered(11u, "START:ELEGIR");
+    draw_centered(12u, "SELECT:VOLVER");
+    draw_perfiles_cursor();
+}
+
+static void draw_perfil_act_cursor(void)
+{
+    hal_scene_hud_putc(1u, 4u, (pf_act_sel == 0u) ? '>' : ' ');
+    hal_scene_hud_putc(1u, 6u, (pf_act_sel == 1u) ? '>' : ' ');
+    hal_scene_hud_putc(1u, 8u, (pf_act_sel == 2u) ? '>' : ' ');
+}
+
+static void show_perfil_act_page(uint8_t user_idx, uint8_t ret_pag)
+{
+    if (user_idx >= g_user_count) {
+        show_perfiles_page();
+        return;
+    }
+    menu_pag       = PAG_PERFIL_ACT;
+    pf_edit_user   = user_idx;
+    pf_act_sel     = 0u;
+    pf_act_ret_pag = ret_pag;
+
+    hide_all_sprites();
+    hal_scene_bg_mode(SCENE_BG_MENU);
+    hal_scene_hud_clear();
+
+    draw_centered(1u, "EDITAR PERFIL");
+    draw_user_wins_row(2u, g_users[user_idx].nombre, g_users[user_idx].victorias, ' ');
+    hal_scene_hud_puts(3u, 4u, "USAR PERFIL");
+    hal_scene_hud_puts(3u, 6u, "RENOMBRAR");
+    hal_scene_hud_puts(3u, 8u, "BORRAR");
+    draw_centered(11u, "START:ELEGIR");
+    draw_centered(12u, "SELECT:VOLVER");
+    draw_perfil_act_cursor();
+}
+
+static void draw_confirm_del_cursor(void)
+{
+    hal_scene_hud_putc(4u, 7u, (del_sel == 0u) ? '>' : ' ');
+    hal_scene_hud_putc(4u, 9u, (del_sel == 1u) ? '>' : ' ');
+}
+
+static void show_confirm_del(uint8_t target)
+{
+    menu_pag   = PAG_CONFIRM_DEL;
+    del_target = target;
+    del_sel    = 1u; /* Por seguridad, cursor inicia en NO */
+
+    hide_all_sprites();
+    hal_scene_bg_mode(SCENE_BG_MENU);
+    hal_scene_hud_clear();
+
+    if (target == DEL_TARGET_TOP3) {
+        draw_centered(2u, "BORRAR TOP 3?");
+        draw_centered(4u, "TODOS PUNTAJES");
+    } else {
+        draw_centered(2u, "BORRAR PERFIL?");
+        draw_centered(4u, (target < g_user_count) ? g_users[target].nombre : "---");
+    }
+    hal_scene_hud_puts(6u, 7u, "SI");
+    hal_scene_hud_puts(6u, 9u, "NO");
+    draw_centered(11u, "START CONFIRMA");
+    draw_centered(12u, "SELECT VOLVER");
+    draw_confirm_del_cursor();
 }
 
 static void draw_local_p2_cursor(void)
@@ -641,8 +829,8 @@ static void show_local_p2_select(void)
         else
             hal_scene_hud_puts(1u, row, "AGREGAR USR");
     }
-    draw_centered(12u, "START JUGAR");
-    draw_centered(13u, "SELECT VOLVER");
+    draw_centered(11u, "START JUGAR");
+    draw_centered(12u, "SELECT VOLVER");
     draw_local_p2_cursor();
 }
 
@@ -664,8 +852,8 @@ static void show_confirm_user(void)
     draw_centered(4u, "USUARIO");
     hal_scene_hud_puts(6u, 7u, "SI");
     hal_scene_hud_puts(6u, 9u, "NO");
-    draw_centered(12u, "START CONFIRMA");
-    draw_centered(13u, "SELECT VOLVER");
+    draw_centered(11u, "START CONFIRMA");
+    draw_centered(12u, "SELECT VOLVER");
     draw_confirm_cursor();
 }
 
@@ -673,8 +861,8 @@ static void draw_kb_preview(void)
 {
     uint8_t c;
     for (c = 4u; c < HUD_W; c++)
-        hal_scene_hud_putc(c, 2u, ' ');
-    hal_scene_hud_puts(4u, 2u, kb_buf);
+        hal_scene_hud_putc(c, 1u, ' ');
+    hal_scene_hud_puts(4u, 1u, kb_buf);
 }
 
 static void draw_kb_cursor(bool show)
@@ -682,38 +870,49 @@ static void draw_kb_cursor(bool show)
     uint8_t col, row;
     if (kb_row < 6u) {
         col = (uint8_t)(1u + (kb_col << 1));
-        row = (uint8_t)(4u + kb_row);
+        row = (uint8_t)(3u + kb_row);
     } else {
         col = (kb_col == 0u) ? 1u : 10u;
-        row = 11u;
+        row = 10u;
     }
     hal_scene_hud_putc(col, row, show ? '>' : ' ');
 }
 
-static void show_keyboard(void)
+static void show_keyboard_ex(uint8_t mode, uint8_t ret_pag, const char *initial_name)
 {
     uint8_t r, c;
-    menu_pag  = PAG_KEYBOARD;
-    kb_row    = 0u;
-    kb_col    = 0u;
-    kb_len    = 0u;
-    kb_buf[0] = '\0';
+    menu_pag   = PAG_KEYBOARD;
+    kb_mode    = mode;
+    kb_ret_pag = ret_pag;
+    kb_row     = 0u;
+    kb_col     = 0u;
+    kb_len     = 0u;
+    kb_buf[0]  = '\0';
+    if (initial_name != 0) {
+        copy_name_7(kb_buf, initial_name);
+        while (kb_buf[kb_len] != '\0') kb_len++;
+    }
     hide_all_sprites();
     hal_scene_bg_mode(SCENE_BG_MENU);
     hal_scene_hud_clear();
 
-    draw_centered(1u, "NUEVO USUARIO");
-    hal_scene_hud_puts(0u, 2u, "NOM:");
+    draw_centered(0u, (mode == KB_MODE_EDIT) ? "EDITAR NOMBRE" : "NUEVO USUARIO");
+    hal_scene_hud_puts(0u, 1u, "NOM:");
     for (r = 0u; r < 6u; r++) {
         for (c = 0u; c < 6u; c++)
-            hal_scene_hud_putc((uint8_t)(2u + (c << 1)), (uint8_t)(4u + r), kb_chars[r][c]);
+            hal_scene_hud_putc((uint8_t)(2u + (c << 1)), (uint8_t)(3u + r), kb_chars[r][c]);
     }
-    hal_scene_hud_puts(2u,  11u, "BORRAR");
-    hal_scene_hud_puts(11u, 11u, "OK");
-    draw_centered(13u, "START ELEGIR");
-    draw_centered(14u, "SELECT CANCELA");
+    hal_scene_hud_puts(2u,  10u, "BORRAR");
+    hal_scene_hud_puts(11u, 10u, "OK");
+    draw_centered(11u, "START:ELEGIR");
+    draw_centered(12u, "B:BORRA SEL:NO");
     draw_kb_preview();
     draw_kb_cursor(true);
+}
+
+static void show_keyboard(void)
+{
+    show_keyboard_ex(KB_MODE_ADD, PAG_MODO, 0);
 }
 
 static void show_title(void)
@@ -744,6 +943,23 @@ static void update_title(uint8_t pressed)
 
     if (menu_pag == PAG_CONFIRM_USER) {
         if (pressed & (BTN_UP | BTN_DOWN)) { confirm_sel ^= 1u; draw_confirm_cursor(); sound_play(SND_MENU); }
+        return;
+    }
+
+    if (menu_pag == PAG_PERFILES) {
+        if ((pressed & BTN_DOWN) && pf_sel + 1u < pf_count) { pf_sel++; draw_perfiles_cursor(); sound_play(SND_MENU); }
+        if ((pressed & BTN_UP)   && pf_sel > 0u)            { pf_sel--; draw_perfiles_cursor(); sound_play(SND_MENU); }
+        return;
+    }
+
+    if (menu_pag == PAG_PERFIL_ACT) {
+        if ((pressed & BTN_DOWN) && pf_act_sel < 2u) { pf_act_sel++; draw_perfil_act_cursor(); sound_play(SND_MENU); }
+        if ((pressed & BTN_UP)   && pf_act_sel > 0u) { pf_act_sel--; draw_perfil_act_cursor(); sound_play(SND_MENU); }
+        return;
+    }
+
+    if (menu_pag == PAG_CONFIRM_DEL) {
+        if (pressed & (BTN_UP | BTN_DOWN)) { del_sel ^= 1u; draw_confirm_del_cursor(); sound_play(SND_MENU); }
         return;
     }
 
@@ -802,7 +1018,7 @@ static void update_title(uint8_t pressed)
 
         if (user_cursor < g_user_count)
             g_active_user = user_cursor;
-        draw_user_bar(9u);
+        draw_user_bar(USER_BAR_ROW);
         sound_play(SND_MENU);
     }
 
@@ -1235,6 +1451,14 @@ void game_init(void)
     hal_load_tiles(0u, TILE_COUNT, game_tiles);
     sound_init();
     match_recorded = 0u;
+    kb_mode        = KB_MODE_ADD;
+    kb_ret_pag     = PAG_MODO;
+    pf_sel         = 0u;
+    pf_edit_user   = 0u;
+    pf_act_sel     = 0u;
+    pf_act_ret_pag = PAG_PERFILES;
+    del_target     = 0u;
+    del_sel        = 1u;
     eeprom_load_all();
     dif_sel = DIF_NORMAL;
     show_title();
@@ -1297,6 +1521,64 @@ void game_update(void)
             }
             return;
         }
+        if (menu_pag == PAG_PERFILES) {
+            if (pressed & (BTN_START | BTN_A)) {
+                uint8_t opt = pf_list[pf_sel];
+                if (opt == PF_OPT_ADD) {
+                    show_keyboard_ex(KB_MODE_ADD, PAG_PERFILES, 0);
+                    sound_play(SND_MENU);
+                } else if (opt == PF_OPT_CLR_TOP3) {
+                    show_confirm_del(DEL_TARGET_TOP3);
+                    sound_play(SND_MENU);
+                } else {
+                    show_perfil_act_page(opt, PAG_PERFILES);
+                    sound_play(SND_MENU);
+                }
+            } else if (pressed & (BTN_SELECT | BTN_B)) {
+                show_menu_page(PAG_MODO);
+            }
+            return;
+        }
+        if (menu_pag == PAG_PERFIL_ACT) {
+            if (pressed & (BTN_START | BTN_A)) {
+                if (pf_act_sel == 0u) {
+                    g_active_user = pf_edit_user;
+                    sound_play(SND_START);
+                    show_menu_page(PAG_MODO);
+                } else if (pf_act_sel == 1u) {
+                    show_keyboard_ex(KB_MODE_EDIT, pf_act_ret_pag, g_users[pf_edit_user].nombre);
+                    sound_play(SND_MENU);
+                } else {
+                    show_confirm_del(pf_edit_user);
+                    sound_play(SND_MENU);
+                }
+            } else if (pressed & (BTN_SELECT | BTN_B)) {
+                if (pf_act_ret_pag == PAG_PERFILES) show_perfiles_page();
+                else                                show_menu_page(PAG_MODO);
+            }
+            return;
+        }
+        if (menu_pag == PAG_CONFIRM_DEL) {
+            if (pressed & (BTN_START | BTN_A)) {
+                if (del_sel == 0u) {
+                    if (del_target == DEL_TARGET_TOP3) eeprom_reset_top3();
+                    else                               eeprom_delete_user(del_target);
+                    sound_play(SND_START);
+                    pf_sel = 0u;
+                    show_perfiles_page();
+                } else if (del_target == DEL_TARGET_TOP3) {
+                    show_perfiles_page();
+                    sound_play(SND_MENU);
+                } else {
+                    show_perfil_act_page(del_target, pf_act_ret_pag);
+                    sound_play(SND_MENU);
+                }
+            } else if (pressed & (BTN_SELECT | BTN_B)) {
+                if (del_target == DEL_TARGET_TOP3) show_perfiles_page();
+                else                               show_perfil_act_page(del_target, pf_act_ret_pag);
+            }
+            return;
+        }
         if (menu_pag == PAG_KEYBOARD) {
             if (pressed & (BTN_START | BTN_A)) {
                 if (kb_row < 6u) {
@@ -1314,12 +1596,24 @@ void game_update(void)
                         sound_play(SND_MENU);
                     }
                 } else if (kb_len > 0u) {
-                    eeprom_add_user(kb_buf);
-                    sound_play(SND_START);
-                    show_menu_page(PAG_MODO);
+                    if (kb_mode == KB_MODE_EDIT) {
+                        if (eeprom_rename_user(pf_edit_user, kb_buf)) {
+                            sound_play(SND_START);
+                            if (kb_ret_pag == PAG_PERFILES) show_perfiles_page();
+                            else                            show_menu_page(PAG_MODO);
+                        } else {
+                            sound_play(SND_LOSE);
+                        }
+                    } else {
+                        eeprom_add_user(kb_buf);
+                        sound_play(SND_START);
+                        if (kb_ret_pag == PAG_PERFILES) show_perfiles_page();
+                        else                            show_menu_page(PAG_MODO);
+                    }
                 }
             } else if (pressed & BTN_SELECT) {
-                show_menu_page(PAG_MODO);
+                if (kb_ret_pag == PAG_PERFILES) show_perfiles_page();
+                else                            show_menu_page(PAG_MODO);
             }
             return;
         }
@@ -1332,8 +1626,12 @@ void game_update(void)
                     show_menu_page(PAG_IA);
                 else if (modo_sel == MODO_1VS1)
                     show_menu_page(PAG_1VS1);
-                else
+                else if (modo_sel == MODO_TOP3)
                     show_top3_page();
+                else {
+                    pf_sel = 0u;
+                    show_perfiles_page();
+                }
             } else if (menu_pag == PAG_IA) {
                 game_reset();
                 sound_play(SND_START);
@@ -1343,8 +1641,13 @@ void game_update(void)
             } else {
                 show_link_wait();
             }
-        } else if ((pressed & BTN_A) && menu_pag == PAG_MODO && user_cursor >= g_user_count) {
-            show_confirm_user();
+        } else if ((pressed & BTN_A) && menu_pag == PAG_MODO) {
+            if (user_cursor >= g_user_count)
+                show_confirm_user();
+            else {
+                show_perfil_act_page(g_active_user, PAG_MODO);
+                sound_play(SND_MENU);
+            }
         } else if ((pressed & BTN_SELECT) && menu_pag != PAG_MODO) {
             show_menu_page(PAG_MODO);
         }
