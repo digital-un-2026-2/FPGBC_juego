@@ -545,6 +545,82 @@ static Lado *esclavo(void) { return leer(&A).rol == R_MAESTRO ? &B : &A; }
     REVISAR(e.state == E_OVER && e.victorias[0] == 1, "se puede jugar y ganar sin EEPROM (victoria en RAM)");
 }
 
+/* N11 */ static void p_renombrar_perfil(void)
+{
+    EstadoJuego e;
+    PerfilJugador p;
+    encender(&A, 0xFF);
+    /* Gana 1 partida con JUG1 para verificar que renombrar conserva victorias */
+    ir_a_partida_ia(&A); pulsar(&A, BTN_START);
+    A.marcador(6, 0); A.bola(158, G_FIELD_TOP, 4, 0); cuadros(1);
+    pulsar(&A, BTN_SELECT); /* vuelve al titulo */
+    /* Abre PERFILES (opcion 3: DOWN x3 + START) */
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START);
+    REVISAR(hud_tiene(&A, "PERFILES"), "debe abrir la pagina PERFILES");
+    pulsar(&A, BTN_START);              /* selecciona JUG1 -> EDITAR PERFIL */
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START); /* RENOMBRAR -> teclado prellenado con JUG1 */
+    /* Borra "JUG1" con B x4 y escribe "UNAL" */
+    pulsar(&A, BTN_B); pulsar(&A, BTN_B); pulsar(&A, BTN_B); pulsar(&A, BTN_B);
+    kb_f = kb_c = 0;
+    tecla(&A, 'U'); tecla(&A, 'N'); tecla(&A, 'A'); tecla(&A, 'L');
+    tecla_ok(&A);
+    /* Reinicia consola conservando EEPROM y verifica persistencia */
+    encender(&A, -1);
+    e = leer(&A);
+    REVISAR(e.user_count == 1 && strcmp(e.nombres[0], "UNAL") == 0 && e.victorias[0] == 1,
+            "UNAL debe conservar 1 victoria tras reiniciar (nom='%s', wins=%u)",
+            e.nombres[0], (unsigned)e.victorias[0]);
+    REVISAR(A.perfil(0, &p) && strcmp(p.nombre, "UNAL") == 0 && p.victorias == 1,
+            "EEPROM ranura 0 debe guardar UNAL con 1 victoria");
+}
+
+/* N12 */ static void p_borrar_y_agregar_perfil(void)
+{
+    EstadoJuego e;
+    encender(&A, 0xFF);
+    agregar_usuario(&A, "ANA");
+    agregar_usuario(&A, "LUIS");
+    REVISAR(leer(&A).user_count == 3, "3 perfiles llenos (JUG1, ANA, LUIS)");
+    /* Entra a PERFILES -> selecciona ANA (indice 1) -> BORRAR -> SI */
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START);
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START); /* ANA */
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START); /* BORRAR */
+    REVISAR(hud_tiene(&A, "BORRAR PERFIL?"), "debe pedir confirmacion para borrar");
+    pulsar(&A, BTN_UP); pulsar(&A, BTN_START);   /* cursor empieza en NO -> UP a SI -> START */
+    e = leer(&A);
+    REVISAR(e.user_count == 2 && strcmp(e.nombres[0], "JUG1") == 0 && strcmp(e.nombres[1], "LUIS") == 0,
+            "ANA borrado, quedan JUG1 y LUIS (count=%d)", e.user_count);
+    REVISAR(hud_tiene(&A, "+AGREGAR USR"), "al liberar ranura reaparece +AGREGAR USR");
+    /* Agrega "SOL" desde +AGREGAR USR (indice 2 en PERFILES) */
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START);
+    kb_f = kb_c = 0;
+    tecla(&A, 'S'); tecla(&A, 'O'); tecla(&A, 'L');
+    tecla_ok(&A);
+    encender(&A, -1);
+    e = leer(&A);
+    REVISAR(e.user_count == 3 && strcmp(e.nombres[1], "SOL") == 0,
+            "SOL ocupa la ranura libre y persiste tras reiniciar (count=%d, [1]='%s')",
+            e.user_count, e.nombres[1]);
+}
+
+/* N13 */ static void p_borrar_top3(void)
+{
+    HighScore top[MAX_SCORES];
+    encender(&A, 0xFF);
+    ir_a_partida_ia(&A); pulsar(&A, BTN_START);
+    A.marcador(6, 0); A.bola(158, G_FIELD_TOP, 4, 0); cuadros(1);
+    pulsar(&A, BTN_SELECT);
+    REVISAR(A.top(top) && top[0].score == 1, "TOP 3 tiene 1 victoria antes de borrar");
+    /* PERFILES -> BORRAR TOP 3 (JUG1=0, +AGREGAR=1, BORRAR TOP 3=2) -> SI */
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START);
+    pulsar(&A, BTN_DOWN); pulsar(&A, BTN_DOWN); pulsar(&A, BTN_START);
+    REVISAR(hud_tiene(&A, "BORRAR TOP 3?"), "debe pedir confirmacion para borrar TOP 3");
+    pulsar(&A, BTN_UP); pulsar(&A, BTN_START);
+    encender(&A, -1);
+    REVISAR(A.top(top) && top[0].score == 0 && strcmp(top[0].nombre, "---") == 0,
+            "TOP 3 limpio en EEPROM tras reiniciar");
+}
+
 /* F1 */ static void p_estres(void)
 {
     uint32_t x = 12345u;
@@ -579,6 +655,9 @@ static const Prueba pruebas[] = {
     { "N8",  "normal", "Crear usuario con el teclado",            p_nuevo_usuario },
     { "N9",  "normal", "1 VS 1 local (botones A/B)",              p_1vs1_local },
     { "N10", "normal", "1 VS 1 por cable entre dos consolas",     p_1vs1_cable },
+    { "N11", "normal", "Renombrar perfil en EEPROM (conserva wins)", p_renombrar_perfil },
+    { "N12", "normal", "Borrar perfil y reusar ranura en EEPROM", p_borrar_y_agregar_perfil },
+    { "N13", "normal", "Borrar tabla TOP 3 en EEPROM",            p_borrar_top3 },
     { "L1",  "limite", "Raqueta en los bordes",                   p_bordes_raqueta },
     { "L2",  "limite", "Bola en techo, piso y esquina",           p_bola_en_esquina },
     { "L3",  "limite", "Velocidad maxima de la bola",             p_velocidad_maxima },
