@@ -1,4 +1,8 @@
-# Consola FPGBC con FemtoRV: SoC oficial + cartucho
+# Consola FPGBC con FemtoRV: SoC oficial LiteX e integración final
+
+> **Estado actualizado (versión oficial en `FPGBC_digital_UN`):**  
+> Actualmente el SoC oficial completo se construye directamente desde [`FPGBC_digital_UN`](https://github.com/digital-un-2026-2/FPGBC_digital_UN) (`python3 soc/FPGBC_unal_target.py --video scene --link --integrated-main-ram-size 0 --build --flash`), integrando todos los periféricos oficiales sin duplicar hardware: CPU `FemtoRVIntermissumIRQ`, **PSRAM de 4 MiB** (para el binario completo de Pong de **`~21.7 KiB`**), pantalla `video_scene` **`15 × 15`** (`FPGBC_pantalla`), red `Link32Host` a **`38400 baudios`** (`FPGBC_red`), EEPROM `ST24C04` en **`0x8045_0000`** pines `23`/`24` (`FPGBC_eeprom` + `lib_unal`), audio `AudioAPU` pines `56–58`/`119`/`121` (`FPGBC_sonido`) y arranque `flashboot` de `pong.fbi` (`FPGBC_cartucho`).  
+> El target `consola_target.py` + `cart_boot.S` documentado abajo corresponde a la **etapa intermedia previa** (cuando el juego básico ocupaba ~13.2 KiB en 16 KiB de RAM integrada).
 
 Esta carpeta convierte el SoC oficial de **FPGBC_digital_UN** en una consola:
 al encenderla, la FemtoRV lee el juego del **cartucho**, lo copia a la RAM y
@@ -68,25 +72,20 @@ Opciones del target: `--cart-invertir` (si `cart_test` dice que D0..D7 están al
 `--cart-t-acc N` (espera por byte, 25 ns c/u), `--integrated-main-ram-size 0` (PSRAM de 4 MB para juegos
 grandes), `--sin-arranque-cartucho`, `--roms ''` (ROMs originales de FPGBC_pantalla).
 
-## Pong en la pantalla oficial
+## Pong en la pantalla oficial (`FPGBC_pantalla`)
 
-`video_scene` tiene 3 sprites de 16×16, un HUD de 15 letras y un fondo de 24×24, todos recargables dinámicamente desde C. `hal_scene.c` traduce lo que pide `game.c` (pantalla 160×144 con tiles):
+`video_scene` ofrece 3 sprites dinámicos de `16 × 16`, un fondo dinámico de `24 × 24` RGB888 y una **rejilla HUD multi-fila de `15 × 15`**, todos recargables dinámicamente desde C (`gfx.h`). `hal_scene.c` y `game.c` (`RISCV-FEMTO/firmware/consola_cart_boot/pong/`) aprovechan directamente este controlador oficial:
 
-- **Inicialización (`hal_init()` + `hal_load_tiles()`):** espera a que el panel esté listo (`gfx_wait_panel_ready()`), carga dinámicamente los patrones de raqueta y pelota (`gfx_pattern_load()`), dibuja la cancha en el fondo `24×24` (`gfx_bg_set_pixel()`) y convierte los tiles 2bpp de `game_tiles` para cargar la fuente completa del HUD (`gfx_font_clear()` + `gfx_font_load_glyph()`). Con esto el bitstream de la consola es genérico y no necesita sintetizarse con `roms_pong/`.
-- El campo se dibuja a la mitad (80×72) en `(20, 28)`: la raqueta de 8×32 queda en 4×16, justo un sprite.
+- **Inicialización (`hal_init()` + `hal_load_tiles()`):** espera a que el panel esté listo (`gfx_wait_panel_ready()`), carga dinámicamente los patrones de raqueta y pelota (`gfx_pattern_load()`), dibuja proceduralmente el fondo `24 × 24` (`gfx_bg_set_pixel()`, alternando modo menú y cancha) y convierte los tiles 2bpp de `game_tiles` para cargar la fuente del HUD (`gfx_font_clear()` + `gfx_font_load_glyph()` más símbolos auxiliares). Con esto el bitstream es genérico y no necesita sintetizarse con `roms_pong/`.
+- El campo se dibuja a la mitad (`80 × 72`) en `(20, 28)`: la raqueta de `8 × 32` queda en `4 × 16`, justo un sprite.
 - Raqueta J1 = sprite 0, raqueta J2 = sprite 1, pelota = sprite 2.
-- El texto que `game.c` pone en el mapa de tiles sale en el HUD: la opción con el cursor del menú; si no
-  hay, el mensaje (PAUSA, GANASTE...); si no, el marcador.
+- **HUD multi-fila `15 × 15` (`scene_hud.h`):** dibuja menús completos, barra de usuario y `WINS` (conectada a la EEPROM oficial `lib_unal` en `0x8045_0000`), teclado virtual `6 × 6`, tabla `TOP 3` y marcador superior de 2 filas mediante envío diferencial por celda (`gfx_hud_putc_at` / `gfx_hud_clear_all`).
+- *(Nota: la PPU `160 × 144` en `RISCV-FEMTO/rtl/soc_pong_dual/` fue únicamente un prototipo en Verilog para simulaciones en PC antes de pasar a las pruebas físicas sobre `video_scene`.)*
 
 Consulta más detalles en [`RISCV-FEMTO/firmware/consola_cart_boot/pong/README.md`](../../RISCV-FEMTO/firmware/consola_cart_boot/pong/README.md).
 
-## Verificado y pendiente
+## Verificado
 
-Verificado en la nube: `tb_cart_bus` (lecturas, banco MBC5, escritura en RAM, bits invertidos; sin
-contención en el bus), el SoC se genera con LiteX y sintetiza con Yosys (`synth_gowin`: ~4.100 LUT,
-24 BSRAM, 8 IOBUF del bus de datos), BIOS + `pong.bin` (13,2 KB, cabe en los 16 KB) + `cart_test.bin`
-compilan, y `cart_boot` copia bien un juego de 13 KB y otro de 70 KB (4 bancos) en un emulador RV32I.
-
-Pendiente en la placa: place & route con el nextpnr parcheado del equipo de arquitectura, orden de
-D0..D7 (el CSV de pines dice D0 en el pin 38 y la calculadora usa el 45; `cart_test` lo resuelve),
-polaridad de DIR al escribir (se supone 0 = FPGA → cartucho), y el `t_acc` real.
+- **Pruebas automáticas del Pong final (`RISCV-FEMTO/firmware/consola_cart_boot/pong/pruebas/`):** 23 de 23 pruebas superadas (IA, rebotes, EEPROM + `TOP 3`, teclado, `1 VS 1 LOCAL`, `1 VS 1 CABLE`, casos límite, desconexión/ruido/eco, fallos EEPROM y estrés de 50 000 cuadros).
+- **Validación física en placa FPGBC:** ejecución verificada en hardware real (pantalla MIPI DSI, controles físicos, enlace `1 VS 1` entre dos consolas por GB Link y persistencia en EEPROM).
+- **Puente previo `tb_cart_bus`:** verificado en simulación (lecturas, banco MBC5, escritura en RAM, bits invertidos sin contención).

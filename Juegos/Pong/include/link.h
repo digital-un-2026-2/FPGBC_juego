@@ -1,8 +1,10 @@
 /*
  * link.h - Protocolo del cable de enlace (GB Link) para el modo 1 VS 1.
  *
- * Fisicamente es un UART (8N1, 115200 baudios) por los pines 2 (SO) y 3 (SI)
- * del puerto de enlace. El cable cruza SO <-> SI y une las tierras.
+ * Fisicamente es un UART 8N1 por los pines 2 (SO) y 3 (SI) del puerto de
+ * enlace (38400 baudios con el periferico oficial FPGBC_red / Link32Host en
+ * modo --link; 115200 baudios cuando se usa la UART estandar de LiteX en
+ * desarrollo --no-link). El cable cruza SO <-> SI y une las tierras.
  *
  * Cada paquete tiene la forma:
  *

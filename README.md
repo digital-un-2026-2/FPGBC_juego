@@ -94,16 +94,19 @@ El repositorio está organizado en cuatro directorios principales que separan cl
 | GTKWave | Visualización y análisis de señales de simulación. |
 | Git y GitHub | Control de versiones y colaboración. |
 
-## Hardware de referencia
+## Hardware de referencia e integración oficial (`FPGBC_digital_UN`)
 
-El sistema de cartucho utilizado como referencia corresponde al EverSave MBC5, cuyas características principales son:
+El juego final de Pong (`RISCV-FEMTO/firmware/consola_cart_boot/pong/`) corre sobre el **SoC oficial LiteX** del repositorio madre [`FPGBC_digital_UN`](https://github.com/digital-un-2026-2/FPGBC_digital_UN) (`FemtoRVIntermissumIRQ` en FPGA **Gowin GW2AR-LV18EQ144PC8/I7 @ 40 MHz**), reutilizando todos los periféricos oficiales del curso sin duplicar hardware:
 
-| Componente | Referencia | Capacidad |
-|---|---|---:|
-| Controlador de bancos | MBC5 en FPGA | Hasta 512 bancos ROM |
-| Memoria Flash | S29GL064N | 8 MiB |
-| Memoria FRAM | FM28V100 | 128 KiB |
-| FPGA de la consola | Gowin GW2AR-18 | Según configuración de la plataforma |
+| Componente | Referencia oficial | Detalle / Pines |
+|---|---|---|
+| Procesador | `FemtoRVIntermissumIRQ` (LiteX, RV32I + IRQ) | SoC oficial `FPGBC_unal_target.py` *(el SoC standalone `pong_soc_dual/` fue la versión en Verilog para simulaciones en PC previas a las pruebas físicas)* |
+| Memoria principal | PSRAM interna (`SiPPSRAM`) | **4 MiB** (`0x4000_0000`, `--integrated-main-ram-size 0`), necesaria para el binario final completo (`~21.7 KiB`) |
+| Pantalla | `FPGBC_pantalla` (`video_scene`, `--video scene`) | MIPI DSI `720 × 720`, 3 sprites `16 × 16`, fondo `24 × 24` y **HUD multi-fila `15 × 15`** |
+| Red (`1 VS 1 CABLE`) | `FPGBC_red` (`Link32Host`, `--link`) | UART 8N1 a **38400 baudios** por GB Link (pines `27` TX, `28` RX, `29` OE); `115200` es la UART interna estándar de LiteX en desarrollo (`--no-link`) |
+| Persistencia EEPROM | `FPGBC_eeprom` (`ST24C04` + `lib_unal`) | Bus I2C en **`0x8045_0000`** (pines **`23` `SDA`** y **`24` `SCL`**): hasta 3 perfiles con victorias y tabla `TOP 3` |
+| Audio y volumen | `FPGBC_sonido` (`AudioAPU` / `TC8002D`) | Pines `56` `audio_l`, `57` `audio_r`, `58` `amp_sd`; volumen físico en pines `119` y `121` |
+| Cartucho | EverSave MBC5 (`FPGBC_cartucho`) | Flash `S29GL064N` (`8 MiB`, `0x2000_0000`, `pong.fbi`) y FRAM `FM28V100` (`128 KiB`, `0x9000_0000`) |
 
 La compatibilidad de cada videojuego depende de su tipo de controlador, tamaño de ROM, requisitos de memoria y funcionalidades utilizadas.
 

@@ -6,11 +6,18 @@ Esta carpeta reúne todos los archivos RTL en Verilog, firmware RISC-V (`RV32I`)
 
 ## Subproyectos Consolidados
 
-Para evitar duplicados manteniendo intacto cada entorno, los archivos se organizan por etapa/variante dentro de las carpetas estándar:
+Para evitar duplicados manteniendo intacto cada entorno, se distingue claramente la **integración oficial final sobre LiteX** de las **etapas previas de simulación en PC**:
 
-1. **`pong_soc_dual/`**: SoC autónomo para **dos placas Funnyplaying FPGBC** (`GW2AR-LV18EQ144PC8/I7`), PPU hardware 160×144, controlador MIPI DSI 720×720, CPU `femtorv32_quark_un_irq.v` con 32 KiB BSRAM interna y enlace UART por puerto GB Link (con telemetría y visualizador GTK/Python).
-2. **`consola_cartucho/` / `consola_cart_boot/`**: Extensión del SoC oficial LiteX (`FPGBC_digital_UN`) con puente Wishbone hacia el cartucho EverSave MBC5 (`cart_bus_wb.v`, `cart_boot.S`, empaquetado de cartucho y HAL `hal_scene.c`).
-3. **`pong_femto_uart/`**: Adaptación inicial de Pong sobre FemtoRV32 (`main_femto.c`, `hal_femto.c`, `start.S`) con transmisión gráfica por UART y reconstrucción PNG/GIF desde Icarus Verilog.
+1. **`consola_cart_boot/pong/` *(versión oficial final sobre LiteX — `FPGBC_digital_UN`)*:** Firmware final de Pong ejecutándose sobre el **SoC oficial LiteX** (`FPGBC_digital_UN/soc/FPGBC_unal_target.py`, CPU `FemtoRVIntermissumIRQ` RV32I + IRQ). Reutiliza todos los periféricos oficiales del repositorio madre sin duplicar hardware:
+   - **Memoria:** `SiPPSRAM` de **4 MiB** (`--integrated-main-ram-size 0`), necesaria porque el binario completo con HUD `15 × 15`, EEPROM, red y audio ocupa **~21.7 KiB** (el juego inicial solo en C básico pesaba ~13.2–14 KiB y cabía en 16 KiB).
+   - **Pantalla (`FPGBC_pantalla`):** controlador oficial `video_scene` (`VideoSceneMIPIDSIPHY`, HUD multi-fila `15 × 15`, 3 sprites `16 × 16`, fondo `24 × 24` RGB888 sobre MIPI DSI `720 × 720`).
+   - **Red (`FPGBC_red`):** `Link32Host` (`--link`, UART 8N1 a **38400 baudios** por GB Link, enlazado con `-Wl,--wrap=hal_link_send -Wl,--wrap=hal_link_recv`).
+   - **EEPROM (`FPGBC_eeprom`):** `ST24C04` en `0x8045_0000` (pines `23` `SDA` y `24` `SCL`) vía `lib_unal/{eeprom_perfil.h, eeprom_scores.h}` (3 perfiles + tabla `TOP 3`).
+   - **Audio (`FPGBC_sonido`):** `AudioAPU` / `TC8002D` (pines `56` `audio_l`, `57` `audio_r`, `58` `amp_sd`; volumen en pines `119` y `121`).
+   - **Pruebas automáticas:** [`firmware/consola_cart_boot/pong/pruebas/`](firmware/consola_cart_boot/pong/pruebas/) (`23/23` pruebas).
+   - *(La carpeta `rtl/consola_cartucho/` conserva el puente local previo de cartucho `cart_bus_wb.v` anterior a la integración de `CartridgeWB` + `pong.fbi` en `FPGBC_digital_UN`.)*
+2. **`pong_soc_dual/` *(versión Verilog standalone para simulaciones en PC — etapa previa)*:** Prototipo autónomo en Verilog (`femtorv32_quark_un_irq.v`, PPU propia `160 × 144`, UART a `57600 baudios` y visualizador GTK/Python) utilizado para simulaciones RTL en PC antes de pasar a las pruebas físicas con el SoC oficial LiteX. **No corresponde al hardware final de la consola.**
+3. **`pong_femto_uart/` *(prototipo inicial)*:** Primera adaptación de Pong sobre FemtoRV32 (`main_femto.c`, `hal_femto.c`, `start.S`) con transmisión gráfica por UART y reconstrucción PNG/GIF desde Icarus Verilog.
 
 ---
 
