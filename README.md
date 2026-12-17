@@ -1,6 +1,10 @@
 # FPGBC_juego
 
-autores: David Rico, Daniel Suarez Roa, Sebastian Quejada
+## Integrantes
+
+- David Santiago Rico Rico
+- Daniel Suárez Roa
+- Sebastián Quejada
 
 ### Desarrollo de videojuegos para Game Boy / Game Boy Color mediante FPGA
 
